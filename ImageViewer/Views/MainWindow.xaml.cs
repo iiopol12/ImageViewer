@@ -45,6 +45,11 @@ namespace ImageViewer.Views
         // 鼠标拖拽相关字段
         private Point _lastMousePosition;   // 上次鼠标位置
         private bool _isDragging;           // 是否正在拖拽图片
+        private const double MangaDragThreshold = 6; // 漫画模式拖拽阈值（像素）
+        private bool _isMangaDragPending;   // 漫画模式是否已按下等待拖拽
+        private bool _isMangaDragging;      // 漫画模式是否正在拖拽
+        private Point _mangaDragStartPoint; // 漫画模式拖拽起点
+        private double _mangaDragStartOffset; // 漫画模式拖拽起始滚动位置
 
         // 最大化窗口拖动相关字段
         private Point _dragStartMousePosition;      // 开始拖动时的鼠标位置
@@ -3108,7 +3113,68 @@ namespace ImageViewer.Views
             {
                 ToggleFullScreen();
                 e.Handled = true;
+                ResetMangaDragState();
+                return;
             }
+
+            if (!ViewModel.IsMangaMode)
+                return;
+
+            if (IsScrollBarSource(e.OriginalSource as DependencyObject))
+                return;
+
+            _isMangaDragPending = true;
+            _isMangaDragging = false;
+            _mangaDragStartPoint = e.GetPosition(MangaScrollViewer);
+            _mangaDragStartOffset = MangaScrollViewer.VerticalOffset;
+        }
+        /// <summary>
+        /// 漫画滚动视图鼠标移动预览事件 - 处理拖拽滚动
+        /// </summary>
+        private void MangaScrollViewer_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (!_isMangaDragPending)
+                return;
+
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                ResetMangaDragState();
+                return;
+            }
+
+            var currentPoint = e.GetPosition(MangaScrollViewer);
+            var deltaY = currentPoint.Y - _mangaDragStartPoint.Y;
+
+            if (!_isMangaDragging)
+            {
+                if (Math.Abs(deltaY) < MangaDragThreshold)
+                    return;
+
+                _isMangaDragging = true;
+                MangaScrollViewer.CaptureMouse();
+            }
+
+            var targetOffset = _mangaDragStartOffset - deltaY;
+            targetOffset = Math.Max(0, Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight));
+            MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
+
+            e.Handled = true;
+        }
+        /// <summary>
+        /// 漫画滚动视图鼠标左键抬起预览事件 - 结束拖拽
+        /// </summary>
+        private void MangaScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isMangaDragPending)
+                return;
+
+            if (_isMangaDragging)
+            {
+                // 阻止 MouseLeftButtonUp 冒泡，避免误触点选
+                e.Handled = true;
+            }
+
+            ResetMangaDragState();
         }
         /// <summary>
         /// 漫画滚动视图滚动改变事件 - 更新当前滚动位置
@@ -3128,6 +3194,25 @@ namespace ImageViewer.Views
             var viewportCenter = viewportTop + scrollViewer.ViewportHeight / 2;
 
             ViewModel.ScrollOffset = viewportTop;
+        }
+
+        private void ResetMangaDragState()
+        {
+            _isMangaDragPending = false;
+            _isMangaDragging = false;
+            if (MangaScrollViewer.IsMouseCaptured)
+                MangaScrollViewer.ReleaseMouseCapture();
+        }
+
+        private static bool IsScrollBarSource(DependencyObject? source)
+        {
+            while (source != null)
+            {
+                if (source is System.Windows.Controls.Primitives.ScrollBar)
+                    return true;
+                source = VisualTreeHelper.GetParent(source);
+            }
+            return false;
         }
 
         #endregion

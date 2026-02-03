@@ -626,6 +626,8 @@
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto"
                   PreviewMouseLeftButtonDown="MangaScrollViewer_PreviewMouseLeftButtonDown"
+                  PreviewMouseMove="MangaScrollViewer_PreviewMouseMove"
+                  PreviewMouseLeftButtonUp="MangaScrollViewer_PreviewMouseLeftButtonUp"
                   ScrollChanged="MangaScrollViewer_ScrollChanged"
                   MouseLeftButtonDown="MangaScrollViewer_MouseLeftButtonDown">
                             <ScrollViewer.Style>
