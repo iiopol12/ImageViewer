@@ -42,6 +42,8 @@ namespace ImageViewer.Views
         private readonly ImageService _batchPrintImageService = new();
         private CancellationTokenSource? _folderSwitchThumbnailCts;
 
+        private bool _isManualZooming;
+
         // 鼠标拖拽相关字段
         private Point _lastMousePosition;   // 上次鼠标位置
         private bool _isDragging;           // 是否正在拖拽图片
@@ -2361,59 +2363,52 @@ namespace ImageViewer.Views
         /// </summary>
         private void HandleZoomWithMouseWheel(MouseWheelEventArgs e)
         {
-            const double ZOOM_FACTOR = 0.1; // 每次缩放 10%
-            const double MIN_ZOOM = 0.1;    // 最小缩放 10%
-            const double MAX_ZOOM = 10.0;   // 最大缩放 1000%
+            const double ZOOM_FACTOR = 0.1;
+            const double MIN_ZOOM = 0.1;
+            const double MAX_ZOOM = 10.0;
 
             if (ViewModel.DisplayImage == null)
                 return;
 
-            // 获取鼠标位置相对于图片容器的坐标
             Point mousePos = e.GetPosition(ImageScrollViewer);
 
-            // 计算滚动条在视口中的位置比例(缩放前)
-            double horizontalRatio = 0;
-            double verticalRatio = 0;
+            // 计算鼠标在内容空间中的绝对位置（缩放前）
+            double mouseContentX = ImageScrollViewer.HorizontalOffset + mousePos.X;
+            double mouseContentY = ImageScrollViewer.VerticalOffset + mousePos.Y;
 
-            if (ImageScrollViewer.ViewportWidth > 0 && ImageScrollViewer.ViewportHeight > 0)
-            {
-                horizontalRatio = (ImageScrollViewer.HorizontalOffset + mousePos.X) / ImageScrollViewer.ExtentWidth;
-                verticalRatio = (ImageScrollViewer.VerticalOffset + mousePos.Y) / ImageScrollViewer.ExtentHeight;
-            }
-
-            // 计算新的缩放级别
             double currentZoom = ViewModel.ZoomLevel;
             double delta = e.Delta > 0 ? ZOOM_FACTOR : -ZOOM_FACTOR;
             double newZoom = currentZoom * (1 + delta);
-
-            // 限制缩放范围
             newZoom = Math.Max(MIN_ZOOM, Math.Min(MAX_ZOOM, newZoom));
 
-            // 如果缩放级别没有变化,直接返回
             if (Math.Abs(newZoom - currentZoom) < 0.001)
                 return;
 
-            // 应用新的缩放级别
-            ViewModel.FitToWindow = false;
-            ViewModel.ZoomLevel = newZoom;
+            double zoomRatio = newZoom / currentZoom;
 
-            // 延迟调整滚动位置以保持鼠标位置下的内容不变
-            Dispatcher.BeginInvoke(new Action(() =>
+            _isManualZooming = true;
+            try
             {
-                if (ImageScrollViewer.ExtentWidth > 0 && ImageScrollViewer.ExtentHeight > 0)
-                {
-                    // 根据之前的位置比例计算新的滚动位置
-                    double newHorizontalOffset = horizontalRatio * ImageScrollViewer.ExtentWidth - mousePos.X;
-                    double newVerticalOffset = verticalRatio * ImageScrollViewer.ExtentHeight - mousePos.Y;
+                ViewModel.FitToWindow = false;
+                ViewModel.ZoomLevel = newZoom;
 
-                    // 确保滚动位置在有效范围内
-                    newHorizontalOffset = Math.Max(0, Math.Min(newHorizontalOffset, ImageScrollViewer.ScrollableWidth));
-                    newVerticalOffset = Math.Max(0, Math.Min(newVerticalOffset, ImageScrollViewer.ScrollableHeight));
+                // 关键：强制立即更新布局，使ScrollViewer的Extent立即生效
+                ImageScrollViewer.UpdateLayout();
 
-                    ImageScrollViewer.ScrollToHorizontalOffset(newHorizontalOffset);
-                    ImageScrollViewer.ScrollToVerticalOffset(newVerticalOffset);
-                }
-            }), DispatcherPriority.Loaded);
+                // 同步计算并设置滚动位置，保持鼠标下内容不变
+                double newOffsetX = mouseContentX * zoomRatio - mousePos.X;
+                double newOffsetY = mouseContentY * zoomRatio - mousePos.Y;
+
+                newOffsetX = Math.Max(0, Math.Min(newOffsetX, ImageScrollViewer.ScrollableWidth));
+                newOffsetY = Math.Max(0, Math.Min(newOffsetY, ImageScrollViewer.ScrollableHeight));
+
+                ImageScrollViewer.ScrollToHorizontalOffset(newOffsetX);
+                ImageScrollViewer.ScrollToVerticalOffset(newOffsetY);
+            }
+            finally
+            {
+                _isManualZooming = false;
+            }
         }
 
         /// <summary>
@@ -2429,40 +2424,39 @@ namespace ImageViewer.Views
 
             Point mousePos = e.GetPosition(MangaScrollViewer);
 
-            double horizontalRatio = 0;
-            double verticalRatio = 0;
-
-            if (MangaScrollViewer.ViewportWidth > 0 && MangaScrollViewer.ViewportHeight > 0)
-            {
-                horizontalRatio = (MangaScrollViewer.HorizontalOffset + mousePos.X) / MangaScrollViewer.ExtentWidth;
-                verticalRatio = (MangaScrollViewer.VerticalOffset + mousePos.Y) / MangaScrollViewer.ExtentHeight;
-            }
+            double mouseContentX = MangaScrollViewer.HorizontalOffset + mousePos.X;
+            double mouseContentY = MangaScrollViewer.VerticalOffset + mousePos.Y;
 
             double currentZoom = ViewModel.MangaZoomLevel;
             double delta = e.Delta > 0 ? ZOOM_FACTOR : -ZOOM_FACTOR;
             double newZoom = currentZoom * (1 + delta);
-
             newZoom = Math.Max(MIN_ZOOM, Math.Min(MAX_ZOOM, newZoom));
 
             if (Math.Abs(newZoom - currentZoom) < 0.001)
                 return;
 
-            ViewModel.MangaZoomLevel = newZoom;
+            double zoomRatio = newZoom / currentZoom;
 
-            Dispatcher.BeginInvoke(new Action(() =>
+            _isManualZooming = true;
+            try
             {
-                if (MangaScrollViewer.ExtentWidth > 0 && MangaScrollViewer.ExtentHeight > 0)
-                {
-                    double newHorizontalOffset = horizontalRatio * MangaScrollViewer.ExtentWidth - mousePos.X;
-                    double newVerticalOffset = verticalRatio * MangaScrollViewer.ExtentHeight - mousePos.Y;
+                ViewModel.MangaZoomLevel = newZoom;
 
-                    newHorizontalOffset = Math.Max(0, Math.Min(newHorizontalOffset, MangaScrollViewer.ScrollableWidth));
-                    newVerticalOffset = Math.Max(0, Math.Min(newVerticalOffset, MangaScrollViewer.ScrollableHeight));
+                MangaScrollViewer.UpdateLayout();
 
-                    MangaScrollViewer.ScrollToHorizontalOffset(newHorizontalOffset);
-                    MangaScrollViewer.ScrollToVerticalOffset(newVerticalOffset);
-                }
-            }), DispatcherPriority.Loaded);
+                double newOffsetX = mouseContentX * zoomRatio - mousePos.X;
+                double newOffsetY = mouseContentY * zoomRatio - mousePos.Y;
+
+                newOffsetX = Math.Max(0, Math.Min(newOffsetX, MangaScrollViewer.ScrollableWidth));
+                newOffsetY = Math.Max(0, Math.Min(newOffsetY, MangaScrollViewer.ScrollableHeight));
+
+                MangaScrollViewer.ScrollToHorizontalOffset(newOffsetX);
+                MangaScrollViewer.ScrollToVerticalOffset(newOffsetY);
+            }
+            finally
+            {
+                _isManualZooming = false;
+            }
         }
 
         private async void Window_Drop(object sender, System.Windows.DragEventArgs e)
@@ -2512,7 +2506,10 @@ namespace ImageViewer.Views
                 case nameof(MainViewModel.FitToWindow):
                 case nameof(MainViewModel.ZoomLevel):
                     // 查看模式改变时，重新计算缩放
-                    ScheduleFitToWindowUpdate();
+                    if (!_isManualZooming)
+                    {
+                        ScheduleFitToWindowUpdate();
+                    }
                     RequestCenterMangaCurrentImage();
                     break;
                 case nameof(MainViewModel.CurrentIndex):
