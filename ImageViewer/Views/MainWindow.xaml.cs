@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -73,13 +74,11 @@ namespace ImageViewer.Views
         // 窗口位置恢复标志
         private bool _hasRestoredWindowPlacement;
 
-        // 全局快捷键管理器
-        private HotKeyManager _hotKeyManager;
-
         // 鼠标光标自动隐藏相关
         private readonly DispatcherTimer _cursorHideTimer;// 光标隐藏计时器
         private bool _isCursorHidden;                     // 光标是否已隐藏
         private readonly TimeSpan _cursorHideDelay = TimeSpan.FromSeconds(3);
+        private bool _isApplyingEnglishInputMode;
 
         private bool _mangaCenterPending;
 
@@ -124,8 +123,6 @@ namespace ImageViewer.Views
             ViewModel.BatchPrintRequested += ViewModel_BatchPrintRequested;
             ViewModel.BatchRenameRequested += ViewModel_BatchRenameRequested;
             ViewModel.BatchZipRequested += ViewModel_BatchZipRequested;
-            // 初始化全局快捷键管理器
-            _hotKeyManager = new HotKeyManager(this);
             // 初始化光标自动隐藏计时器
             _cursorHideTimer = new DispatcherTimer
             {
@@ -139,9 +136,6 @@ namespace ImageViewer.Views
             _fullScreenBarHideTimer.Tick += FullScreenBarHideTimer_Tick;
             ContentRendered += (s, e) =>
             {
-                // 注册全局快捷键
-                RegisterGlobalHotKeys();
-
                 if (Opacity < 1)
                 {
                     FadeInWindow();
@@ -524,121 +518,248 @@ namespace ImageViewer.Views
             BeginAnimation(OpacityProperty, animation);
         }
 
-        #region 全局快捷键注册
+        #region 快捷键处理（仅窗口内生效）
 
-        /// <summary>
-        /// </summary>
-        private void RegisterGlobalHotKeys()
+        private static bool IsTypingTextInput()
         {
-            // 先清理旧的，再注册当前窗口激活时需要的快捷键，避免失去焦点后仍抢占按键
-            _hotKeyManager?.UnregisterAll();
+            var focused = Keyboard.FocusedElement as DependencyObject;
+            while (focused != null)
+            {
+                if (focused is System.Windows.Controls.Primitives.TextBoxBase ||
+                    focused is PasswordBox ||
+                    focused is System.Windows.Controls.RichTextBox)
+                {
+                    return true;
+                }
 
+                if (focused is System.Windows.Controls.ComboBox comboBox && comboBox.IsEditable)
+                {
+                    return true;
+                }
+
+                focused = VisualTreeHelper.GetParent(focused);
+            }
+
+            return false;
+        }
+
+        private static Key GetEffectiveKey(System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == Key.System && e.SystemKey != Key.None)
+            {
+                return e.SystemKey;
+            }
+
+            if (e.Key == Key.ImeProcessed && e.ImeProcessedKey != Key.None)
+            {
+                return e.ImeProcessedKey;
+            }
+
+            if (e.Key == Key.DeadCharProcessed && e.DeadCharProcessedKey != Key.None)
+            {
+                return e.DeadCharProcessedKey;
+            }
+
+            return e.Key;
+        }
+
+        private static CultureInfo? GetPreferredEnglishInputLanguage()
+        {
             try
             {
-                // === 文件操作 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.O,
-                    () => ViewModel.OpenFileCommand?.Execute(null));
+                var languages = InputLanguageManager.Current.AvailableInputLanguages;
+                CultureInfo? fallback = null;
+                foreach (var item in languages)
+                {
+                    if (item is not CultureInfo culture)
+                    {
+                        continue;
+                    }
 
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.F,
-                    () => ViewModel.OpenFolderCommand?.Execute(null));
+                    if (!string.Equals(culture.TwoLetterISOLanguageName, "en", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
 
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control | ModifierKeys.Shift, Key.F,
-                    () => ViewModel.ToggleFilterCommand?.Execute(null));
+                    if (string.Equals(culture.Name, "en-US", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return culture;
+                    }
 
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.OemComma,
-                    () => OpenSettingsWindow(openFavorites: false));
+                    fallback ??= culture;
+                }
 
-                // === 收藏文件夹切换 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.Tab,
-                    ShowFolderSwitchOverlay);
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control | ModifierKeys.Shift, Key.B,
-                    OpenFavoritesPage);
-
-                // === 导航 - 方向键 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Left,
-                    () => ViewModel.GoPreviousCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Right,
-                    () => ViewModel.GoNextCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Up,
-                    () => ViewModel.GoPreviousCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Down,
-                    () => ViewModel.GoNextCommand?.Execute(null));
-
-
-                // === 导航 - 字母键 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.A,
-                    () => ViewModel.GoPreviousCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.D,
-                    () => ViewModel.GoNextCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Space,
-                    () => ViewModel.GoNextCommand?.Execute(null));
-
-                // === 导航 - 翻页键 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Home,
-                    () => ViewModel.GoToFirstCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.End,
-                    () => ViewModel.GoToLastCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.PageUp,
-                    () => ViewModel.GoPreviousCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.PageDown,
-                    () => ViewModel.GoNextCommand?.Execute(null));
-
-                // === 视图控制 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.F11,
-                    () => ViewModel.ToggleFullScreenCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.I,
-                    () => ViewModel.ToggleInfoPanelCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.F2,
-                    () => ViewModel.OpenInfoPanelAndRenameFileNameCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.M,
-                    () => ViewModel.ToggleViewModeCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.B,
-                    () => ViewModel.ToggleBookmarkCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.S,
-                    () => ViewModel.ToggleSlideShowCommand?.Execute(null));
-
-                // === 缩放控制 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Add,
-                    () => ViewModel.ZoomInCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.OemPlus,
-                    () => ViewModel.ZoomInCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Subtract,
-                    () => ViewModel.ZoomOutCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.OemMinus,
-                    () => ViewModel.ZoomOutCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.D0,
-                    () => ViewModel.ToggleFitToActualCommand?.Execute(null));
-
-                // === 其他操作 ===
-                _hotKeyManager.RegisterHotKey(ModifierKeys.Control, Key.C,
-                    () => ViewModel.CopyToClipboardCommand?.Execute(null));
-
-                _hotKeyManager.RegisterHotKey(ModifierKeys.None, Key.Delete,
-                    () => ViewModel.DeleteImageCommand?.Execute(null));
-
-                System.Diagnostics.Debug.WriteLine("✓ 全局快捷键注册完成");
+                return fallback;
             }
-            catch (Exception ex)
+            catch
             {
-                System.Diagnostics.Debug.WriteLine($"✗ 注册全局快捷键失败: {ex.Message}");
+                return null;
             }
+        }
+
+        private void ApplyEnglishInputModeForWindow()
+        {
+            if (_isApplyingEnglishInputMode || ViewModel.IsRenamingFileName || IsTypingTextInput())
+            {
+                return;
+            }
+
+            _isApplyingEnglishInputMode = true;
+            try
+            {
+                var english = GetPreferredEnglishInputLanguage();
+                if (english != null)
+                {
+                    InputLanguageManager.Current.CurrentInputLanguage = english;
+                }
+
+                InputMethod.SetPreferredImeState(this, InputMethodState.Off);
+
+                if (Keyboard.FocusedElement is DependencyObject focusedElement)
+                {
+                    InputMethod.SetPreferredImeState(focusedElement, InputMethodState.Off);
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _isApplyingEnglishInputMode = false;
+            }
+        }
+
+        internal void ApplyStartupEnglishInputMode()
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ApplyEnglishInputModeForWindow));
+        }
+
+        private bool TryHandleWindowShortcut(System.Windows.Input.KeyEventArgs e)
+        {
+            if (_isFolderSwitchOpen || ViewModel.IsRenamingFileName)
+            {
+                return false;
+            }
+
+            var modifiers = Keyboard.Modifiers;
+            var key = GetEffectiveKey(e);
+            var typingText = IsTypingTextInput();
+
+            if (modifiers == ModifierKeys.Control)
+            {
+                switch (key)
+                {
+                    case Key.O:
+                        ViewModel.OpenFileCommand?.Execute(null);
+                        return true;
+                    case Key.F:
+                        ViewModel.OpenFolderCommand?.Execute(null);
+                        return true;
+                    case Key.OemComma:
+                        OpenSettingsWindow(openFavorites: false);
+                        return true;
+                    case Key.D0:
+                    case Key.NumPad0:
+                        if (!typingText)
+                        {
+                            ViewModel.ToggleFitToActualCommand?.Execute(null);
+                            return true;
+                        }
+                        break;
+                    case Key.C:
+                        if (!typingText)
+                        {
+                            ViewModel.CopyToClipboardCommand?.Execute(null);
+                            return true;
+                        }
+                        break;
+                    case Key.P:
+                        OpenPrintWindow();
+                        return true;
+                }
+            }
+
+            if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                switch (key)
+                {
+                    case Key.F:
+                        ViewModel.ToggleFilterCommand?.Execute(null);
+                        return true;
+                    case Key.B:
+                        OpenFavoritesPage();
+                        return true;
+                }
+            }
+
+            if (typingText)
+            {
+                return false;
+            }
+
+            if (modifiers == ModifierKeys.None)
+            {
+                switch (key)
+                {
+                    case Key.Left:
+                    case Key.Up:
+                    case Key.A:
+                    case Key.PageUp:
+                        ViewModel.GoPreviousCommand?.Execute(null);
+                        return true;
+                    case Key.Right:
+                    case Key.Down:
+                    case Key.D:
+                    case Key.Space:
+                    case Key.PageDown:
+                        ViewModel.GoNextCommand?.Execute(null);
+                        return true;
+                    case Key.Home:
+                        ViewModel.GoToFirstCommand?.Execute(null);
+                        return true;
+                    case Key.End:
+                        ViewModel.GoToLastCommand?.Execute(null);
+                        return true;
+                    case Key.F11:
+                        ViewModel.ToggleFullScreenCommand?.Execute(null);
+                        return true;
+                    case Key.I:
+                        ViewModel.ToggleInfoPanelCommand?.Execute(null);
+                        return true;
+                    case Key.F2:
+                        ViewModel.OpenInfoPanelAndRenameFileNameCommand?.Execute(null);
+                        return true;
+                    case Key.M:
+                        ViewModel.ToggleViewModeCommand?.Execute(null);
+                        return true;
+                    case Key.B:
+                        ViewModel.ToggleBookmarkCommand?.Execute(null);
+                        return true;
+                    case Key.S:
+                        ViewModel.ToggleSlideShowCommand?.Execute(null);
+                        return true;
+                    case Key.Add:
+                    case Key.OemPlus:
+                        ViewModel.ZoomInCommand?.Execute(null);
+                        return true;
+                    case Key.Subtract:
+                    case Key.OemMinus:
+                        ViewModel.ZoomOutCommand?.Execute(null);
+                        return true;
+                    case Key.Delete:
+                        ViewModel.DeleteImageCommand?.Execute(null);
+                        return true;
+                }
+            }
+
+            if (modifiers == ModifierKeys.Shift && key == Key.OemPlus)
+            {
+                ViewModel.ZoomInCommand?.Execute(null);
+                return true;
+            }
+
+            return false;
         }
 
         #endregion
@@ -1128,8 +1249,6 @@ namespace ImageViewer.Views
             // 停止全屏栏隐藏计时器
             _fullScreenBarHideTimer?.Stop();
 
-            // 注销所有快捷键
-            _hotKeyManager?.Dispose();
             _folderSwitchThumbnailCts?.Cancel();
             _folderSwitchThumbnailCts?.Dispose();
             _folderSwitchImageService.Dispose();
@@ -1179,14 +1298,6 @@ namespace ImageViewer.Views
                     ViewModel.CancelRenameFileNameCommand.Execute(null);
                     e.Handled = true;
                 }
-                return;
-            }
-
-            // Ctrl+P 打印快捷键
-            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.P)
-            {
-                OpenPrintWindow();
-                e.Handled = true;
                 return;
             }
 
@@ -1289,7 +1400,7 @@ namespace ImageViewer.Views
             if (!_isFolderSwitchOpen)
                 return;
 
-            CloseFolderSwitchOverlay(restoreHotKeys: true);
+            CloseFolderSwitchOverlay();
         }
 
         private void FolderSwitchOverlayContent_MouseDown(object sender, MouseButtonEventArgs e)
@@ -1304,21 +1415,28 @@ namespace ImageViewer.Views
                 return;
             }
 
+            var key = GetEffectiveKey(e);
+
             if (!_isFolderSwitchOpen)
             {
-                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Tab)
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && key == Key.Tab)
                 {
                     ShowFolderSwitchOverlay();
                     e.Handled = true;
+                    return;
                 }
 
+                if (TryHandleWindowShortcut(e))
+                {
+                    e.Handled = true;
+                }
                 return;
             }
 
-            switch (e.Key)
+            switch (key)
             {
                 case Key.Escape:
-                    CloseFolderSwitchOverlay(restoreHotKeys: true);
+                    CloseFolderSwitchOverlay();
                     e.Handled = true;
                     break;
                 case Key.Enter:
@@ -1339,7 +1457,7 @@ namespace ImageViewer.Views
                     break;
                 case Key.Q:
                     e.Handled = true;
-                    CloseFolderSwitchOverlay(restoreHotKeys: true);
+                    CloseFolderSwitchOverlay();
                     break;
                 case Key.Down:
                     MoveFolderSwitchSelection(1);
@@ -1393,14 +1511,11 @@ namespace ImageViewer.Views
             _folderSwitchThumbnailCts?.Dispose();
             _folderSwitchThumbnailCts = new CancellationTokenSource();
 
-            // 暂停全局热键，避免方向键等在浮层中仍触发图片导航
-            _hotKeyManager?.UnregisterAll();
-
             RefreshFolderSwitchVisibleItems();
             FolderSwitchListBox.Focus();
         }
 
-        private void CloseFolderSwitchOverlay(bool restoreHotKeys)
+        private void CloseFolderSwitchOverlay()
         {
             if (!_isFolderSwitchOpen)
                 return;
@@ -1423,11 +1538,6 @@ namespace ImageViewer.Views
             _folderSwitchThumbnailCts?.Cancel();
             _folderSwitchThumbnailCts?.Dispose();
             _folderSwitchThumbnailCts = null;
-
-            if (restoreHotKeys && IsActive && !ViewModel.IsRenamingFileName)
-            {
-                RegisterGlobalHotKeys();
-            }
         }
 
         private static int GetFolderSwitchDefaultSelectionIndex(List<FolderSwitchEntry> entries)
@@ -1451,7 +1561,7 @@ namespace ImageViewer.Views
             try
             {
                 var entry = GetFolderSwitchSelectedEntry();
-                CloseFolderSwitchOverlay(restoreHotKeys: true);
+                CloseFolderSwitchOverlay();
 
                 if (entry == null)
                     return;
@@ -1936,11 +2046,8 @@ namespace ImageViewer.Views
         /// </summary>
         private void Window_Activated(object sender, EventArgs e)
         {
-            // 窗口激活时重新注册快捷键，避免在后台抢占其它软件按键
-            if (!ViewModel.IsRenamingFileName)
-            {
-                RegisterGlobalHotKeys();
-            }
+            // 默认启用：窗口激活时尽力切英文输入，并关闭本窗口 IME。
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
         }
 
 
@@ -1949,9 +2056,8 @@ namespace ImageViewer.Views
         /// </summary>
         private void Window_Deactivated(object sender, EventArgs e)
         {
-            // 窗口失焦时释放全局热键
-            CloseFolderSwitchOverlay(restoreHotKeys: false);
-            _hotKeyManager?.UnregisterAll();
+            // 失焦时仅关闭浮层，避免留在后台。
+            CloseFolderSwitchOverlay();
         }
 
         /// <summary>
@@ -2521,13 +2627,9 @@ namespace ImageViewer.Views
                     RequestCenterMangaCurrentImage();
                     break;
                 case nameof(MainViewModel.IsRenamingFileName):
-                    if (ViewModel.IsRenamingFileName)
+                    if (ViewModel.IsRenamingFileName && _isFolderSwitchOpen)
                     {
-                        _hotKeyManager?.UnregisterAll();
-                    }
-                    else if (!_isFolderSwitchOpen && IsActive)
-                    {
-                        RegisterGlobalHotKeys();
+                        CloseFolderSwitchOverlay();
                     }
                     break;
             }

@@ -42,12 +42,15 @@ namespace ImageViewer
                     mainWindow.Show();
                     mainWindow.ShowInTaskbar = true;
                     mainWindow.Activate();
+                    mainWindow.ApplyStartupEnglishInputMode();
                 }
 
                 return;
             }
 
             mainWindow.Show();
+            mainWindow.Activate();
+            mainWindow.ApplyStartupEnglishInputMode();
         }
     }
 }

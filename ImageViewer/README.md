@@ -36,6 +36,9 @@ A WPF-based Windows image viewer that supports images, archives, and PDFs, optim
 4. Enable subfolder scan, filters, and file associations in Settings.
 
 ## 快捷键（窗口激活时） / Shortcuts (window active)
+说明：快捷键仅在本窗口激活时生效，不注册系统级全局热键。  
+Note: shortcuts are app-scoped and do not register system-wide global hotkeys.
+
 - 文件 / Files: `Ctrl+O` 打开文件, `Ctrl+F` 打开文件夹, `Ctrl+Tab` 切换收藏文件夹  
   `Ctrl+O` open file, `Ctrl+F` open folder, `Ctrl+Tab` switch favorite folders
 - 导航 / Navigation: `←/→` or `A/D` 上一张/下一张, `Space` 下一张, `PgUp/PgDn` 上一张/下一张, `Home/End` 首张/末张  
@@ -60,8 +63,3 @@ PDF rendering relies on `pdfium.dll`. If missing or architecture mismatched, pla
 
 
 ## 多种主题
-<img width="960" height="780" alt="PixPin_2025-12-28_13-31-59" src="https://github.com/user-attachments/assets/1ff0b938-85d0-43c8-9f7e-eaad47d9f6af" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-39" src="https://github.com/user-attachments/assets/dd95349e-f9b1-4cb2-bf7b-52bd51fafc24" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-31" src="https://github.com/user-attachments/assets/ab38fee6-1f41-4978-919a-c15a956e8cae" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-25" src="https://github.com/user-attachments/assets/c888b1e5-8cfc-4f4c-9241-71bc225384db" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-17" src="https://github.com/user-attachments/assets/ebd2b06f-53b3-47bf-8f6c-fbdd137c2599" />

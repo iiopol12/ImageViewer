@@ -6,9 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-	  <Version>1.1.9</Version>
+	  <Version>1.2.0</Version>
 	  <ApplicationIcon>Image.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Helpers\HotKeyManager.cs" />
+  </ItemGroup>
 
 
 
@@ -24,6 +28,8 @@
     <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" />
     <PackageReference Include="SharpCompress" Version="0.44.5" />
   </ItemGroup>
+
+
 
   <ItemGroup>
     <EmbeddedResource Include="Image.ico">

@@ -49,6 +49,7 @@ namespace ImageViewer.ViewModels
         private bool _hasSavedViewStateBeforeAnimatedGif;
         private bool _fitToWindowBeforeAnimatedGif;
         private double _zoomLevelBeforeAnimatedGif = 1.0;
+        private int _loadCurrentImageRequestId;
 
         private const double GcjA = 6378245.0;
         private const double GcjEe = 0.00669342162296594323;
@@ -1910,6 +1911,40 @@ namespace ImageViewer.ViewModels
         [RelayCommand]
         private async Task DeleteImage()
         {
+            async Task RefreshAfterDeleteAsync(int preferredIndex)
+            {
+                foreach (var img in Images)
+                {
+                    img.IsSelected = false;
+                }
+
+                if (Images.Count > 0)
+                {
+                    try
+                    {
+                        _suppressIndexChangeHandling = true;
+                        var targetIndex = preferredIndex < 0 ? 0 : Math.Min(preferredIndex, Images.Count - 1);
+                        CurrentIndex = targetIndex;
+                    }
+                    finally
+                    {
+                        _suppressIndexChangeHandling = false;
+                    }
+
+                    await LoadCurrentImage();
+                }
+                else
+                {
+                    CurrentImage = null;
+                    DisplayImage = null;
+                    CurrentIndex = -1;
+                    UpdateEmptyState();
+                }
+
+                OnPropertyChanged(nameof(HasImages));
+                OnPropertyChanged(nameof(PositionText));
+            }
+
             var selected = Images.Select((img, idx) => new { img, idx })
                                  .Where(x => x.img.IsSelected && File.Exists(x.img.FilePath))
                                  .ToList();
@@ -1938,31 +1973,7 @@ namespace ImageViewer.ViewModels
                             Images.RemoveAt(item.idx);
                         }
 
-                        foreach (var img in Images)
-                        {
-                            img.IsSelected = false;
-                        }
-                        if (Images.Count > 0)
-                        {
-                            try
-                            {
-                                _suppressIndexChangeHandling = true;
-                                var targetIndex = CurrentIndex < 0 ? 0 : Math.Min(CurrentIndex, Images.Count - 1);
-                                CurrentIndex = targetIndex;
-                            }
-                            finally
-                            {
-                                _suppressIndexChangeHandling = false;
-                            }
-                            await LoadCurrentImage();
-                        }
-                        else
-                        {
-                            CurrentImage = null;
-                            DisplayImage = null;
-                            CurrentIndex = -1;
-                            UpdateEmptyState();
-                        }
+                        await RefreshAfterDeleteAsync(CurrentIndex);
                         StatusMessage = "已删除到回收站";
                     }
                     catch (Exception ex)
@@ -1971,6 +1982,55 @@ namespace ImageViewer.ViewModels
                     }
                 }
                 return;
+            }
+
+            if (CurrentImage == null)
+            {
+                StatusMessage = "没有可删除的图片";
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(CurrentImage.FilePath) || !File.Exists(CurrentImage.FilePath))
+            {
+                StatusMessage = "文件不存在，无法删除";
+                return;
+            }
+
+            var current = CurrentImage;
+            var currentIndex = CurrentIndex;
+            var confirmSingle = MessageBox.Show(
+                $"确定要删除当前图片“{current.FileName}”吗？",
+                "确认删除",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (confirmSingle != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                    current.FilePath,
+                    Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+
+                if (currentIndex >= 0 && currentIndex < Images.Count)
+                {
+                    Images.RemoveAt(currentIndex);
+                }
+                else
+                {
+                    Images.Remove(current);
+                }
+
+                await RefreshAfterDeleteAsync(currentIndex);
+                StatusMessage = "已删除到回收站";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"删除失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -2649,6 +2709,10 @@ namespace ImageViewer.ViewModels
             if (CurrentIndex < 0 || CurrentIndex >= Images.Count)
                 return;
 
+            var requestId = Interlocked.Increment(ref _loadCurrentImageRequestId);
+            var targetIndex = CurrentIndex;
+            var targetImage = Images[targetIndex];
+
             try
             {
 
@@ -2664,12 +2728,12 @@ namespace ImageViewer.ViewModels
                 {
                     img.IsCurrent = false;
                 }
-                CurrentImage = Images[CurrentIndex];
-                CurrentImage.IsCurrent = true;
+                CurrentImage = targetImage;
+                targetImage.IsCurrent = true;
 
                 // 检查书签状态
-                CurrentImage.IsBookmarked = Settings.Bookmarks.Any(b => b.Type == BookmarkType.Image &&
-                                                                        b.FilePath == CurrentImage.CacheKey);
+                targetImage.IsBookmarked = Settings.Bookmarks.Any(b => b.Type == BookmarkType.Image &&
+                                                                       b.FilePath == targetImage.CacheKey);
 
                 // 在后台加载新图，但不立即替换
                 int? maxSize = null;
@@ -2678,54 +2742,63 @@ namespace ImageViewer.ViewModels
                      maxSize = Math.Max(400, Settings.MangaDecodeWidth);
                  }
 
-                 var newDisplay = await _imageService.LoadImageAsync(CurrentImage, maxSize, _preloadCts.Token);
+                 var loadToken = _preloadCts.Token;
+                 var newDisplay = await _imageService.LoadImageAsync(targetImage, maxSize, loadToken);
+                 if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
+                 {
+                     return;
+                 }
 
                  // 只有成功加载才替换（避免闪烁）
                  if (newDisplay != null)
                  {
-                     CurrentImage.UpdateMetadata(newDisplay);
+                     targetImage.UpdateMetadata(newDisplay);
                      DisplayImage = newDisplay;
-                     _ = UpdateExifAsync(CurrentImage, _preloadCts.Token);
+                     _ = UpdateExifAsync(targetImage, loadToken);
 
-                     if (IsMangaMode && CurrentImage.FullImage == null)
+                     if (IsMangaMode && targetImage.FullImage == null)
                      {
-                         CurrentImage.FullImage = newDisplay;
+                         targetImage.FullImage = newDisplay;
                      }
                  }
 
                 var wasAnimatedGif = IsCurrentAnimatedGif;
-                if (CurrentImage.FileExtension == ".gif")
+                if (targetImage.FileExtension == ".gif")
                 {
                     int frameCount = 1;
                     byte[]? gifData = null;
 
-                    if (CurrentImage.SourceKind == ImageSourceKind.File)
+                    if (targetImage.SourceKind == ImageSourceKind.File)
                     {
-                        frameCount = ImageService.GetGifFrameCount(CurrentImage.FilePath);
+                        frameCount = ImageService.GetGifFrameCount(targetImage.FilePath);
                         if (frameCount > 1)
                         {
-                            gifData = ImageService.LoadGifData(CurrentImage.FilePath);
+                            gifData = ImageService.LoadGifData(targetImage.FilePath);
                         }
                     }
-                    else if (CurrentImage.SourceKind == ImageSourceKind.ZipEntry)
+                    else if (targetImage.SourceKind == ImageSourceKind.ZipEntry)
                     {
-                        gifData = _imageService.LoadGifDataFromArchive(CurrentImage);
+                        gifData = _imageService.LoadGifDataFromArchive(targetImage);
                         if (gifData != null)
                         {
                             frameCount = ImageService.GetGifFrameCount(gifData);
                         }
                     }
 
-                    CurrentImage.UpdateGifMetadata(frameCount, gifData);
+                    targetImage.UpdateGifMetadata(frameCount, gifData);
 
-                    var isAnimatedGif = CurrentImage.IsAnimatedGif;
-                    IsCurrentAnimatedGif = isAnimatedGif;
-                    CurrentGifData = isAnimatedGif ? gifData : null;
+                    var canPlayAnimatedGif = targetImage.IsAnimatedGif && gifData is { Length: > 0 };
+                    IsCurrentAnimatedGif = canPlayAnimatedGif;
+                    CurrentGifData = canPlayAnimatedGif ? gifData : null;
                 }
                 else
                 {
                     IsCurrentAnimatedGif = false;
                     CurrentGifData = null;
+                }
+                if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
+                {
+                    return;
                 }
 
                 if (IsCurrentAnimatedGif)
@@ -2747,16 +2820,21 @@ namespace ImageViewer.ViewModels
                     _hasSavedViewStateBeforeAnimatedGif = false;
                 }
                 // 双页模式同理 
-                if (CurrentViewMode == ViewMode.DoublePage && !CurrentImage.IsWide && CurrentIndex < Images.Count - 1)
+                if (CurrentViewMode == ViewMode.DoublePage && !targetImage.IsWide && targetIndex < Images.Count - 1)
                 {
                     // 如果当前图不是宽图，尝试加载下一张
-                    SecondImage = Images[CurrentIndex + 1];
-                    if (!SecondImage.IsWide)
+                    var nextImage = Images[targetIndex + 1];
+                    SecondImage = nextImage;
+                    if (!nextImage.IsWide)
                     {
-                        var newSecondDisplay = await _imageService.LoadImageAsync(SecondImage, null, _preloadCts.Token);
+                        var newSecondDisplay = await _imageService.LoadImageAsync(nextImage, null, loadToken);
+                        if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
+                        {
+                            return;
+                        }
                         if (newSecondDisplay != null)
                         {
-                            SecondImage.UpdateMetadata(newSecondDisplay);
+                            nextImage.UpdateMetadata(newSecondDisplay);
                             SecondDisplayImage = newSecondDisplay;
                         }
                     }
@@ -2774,7 +2852,7 @@ namespace ImageViewer.ViewModels
                 // 漫画模式
                 if (IsMangaMode)
                 {
-                    _ = LoadMangaImagesAsync(_preloadCts.Token);
+                    _ = LoadMangaImagesAsync(loadToken);
                 }
 
                 // 预加载相邻图片
@@ -2783,11 +2861,11 @@ namespace ImageViewer.ViewModels
                 // 保存阅读位置
                 if (Settings.RememberReadingPosition && !string.IsNullOrEmpty(CurrentFolderPath))
                 {
-                    Settings.ReadingPositions[CurrentFolderPath] = CurrentIndex;
+                    Settings.ReadingPositions[CurrentFolderPath] = targetIndex;
                     Settings.Save();
                 }
                 // 更新状态栏
-                StatusMessage = $"{CurrentImage.FileName} - {CurrentImage.DimensionsFormatted} - {CurrentImage.FileSizeFormatted}";
+                StatusMessage = $"{targetImage.FileName} - {targetImage.DimensionsFormatted} - {targetImage.FileSizeFormatted}";
             }
             catch (OperationCanceledException)
             {
@@ -2799,11 +2877,22 @@ namespace ImageViewer.ViewModels
             }
             finally
             {
-                IsImageLoading = false;
-                //OnPropertyChanged(nameof(CanGoPrevious));
-                //OnPropertyChanged(nameof(CanGoNext));
-                OnPropertyChanged(nameof(PositionText));
+                if (requestId == Volatile.Read(ref _loadCurrentImageRequestId))
+                {
+                    IsImageLoading = false;
+                    //OnPropertyChanged(nameof(CanGoPrevious));
+                    //OnPropertyChanged(nameof(CanGoNext));
+                    OnPropertyChanged(nameof(PositionText));
+                }
             }
+        }
+
+        private bool IsCurrentImageLoadRequest(int requestId, int targetIndex, ImageInfo targetImage, CancellationToken token)
+        {
+            return !token.IsCancellationRequested &&
+                   requestId == Volatile.Read(ref _loadCurrentImageRequestId) &&
+                   targetIndex == CurrentIndex &&
+                   ReferenceEquals(CurrentImage, targetImage);
         }
 
         private async Task UpdateExifAsync(ImageInfo imageInfo, CancellationToken cancellationToken)

@@ -1879,11 +1879,11 @@
                                 <Setter Property="IsEnabled" Value="False"/>
                                 <Style.Triggers>
                                     <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsSingleMode}" Value="True"/>
-                                        <Condition Binding="{Binding HasImages}" Value="True"/>
-                                        <Condition Binding="{Binding ShowWaterfallView}" Value="False"/>
-                                    </MultiDataTrigger.Conditions>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding IsSingleMode}" Value="True"/>
+                                            <Condition Binding="{Binding HasImages}" Value="True"/>
+                                            <Condition Binding="{Binding ShowWaterfallView}" Value="False"/>
+                                        </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible"/>
                                         <Setter Property="IsEnabled" Value="True"/>
                                     </MultiDataTrigger>
