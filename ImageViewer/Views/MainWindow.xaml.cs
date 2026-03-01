@@ -1,8 +1,8 @@
-﻿using ImageViewer.Helpers;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
+using ImageViewer.Helpers;
 using ImageViewer.Models;
 using ImageViewer.Services;
 using ImageViewer.ViewModels;
-using CommunityToolkit.Mvvm.ComponentModel;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -10,18 +10,19 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using System.Windows.Controls.Primitives;
-using System.Windows.Forms;
 
 
 namespace ImageViewer.Views
@@ -597,6 +598,27 @@ namespace ImageViewer.Views
             }
         }
 
+        #region Win32 IME API
+        [DllImport("imm32.dll")]
+        private static extern IntPtr ImmGetContext(IntPtr hWnd);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmSetOpenStatus(IntPtr hIMC, bool fOpen);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr hIMC);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmSetConversionStatus(IntPtr hIMC, int fdwConversion, int fdwSentence);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmGetConversionStatus(IntPtr hIMC, out int fdwConversion, out int fdwSentence);
+
+        private const int IME_CMODE_ALPHANUMERIC = 0x0000;
+        #endregion
+
+
+
         private void ApplyEnglishInputModeForWindow()
         {
             if (_isApplyingEnglishInputMode || ViewModel.IsRenamingFileName || IsTypingTextInput())
@@ -607,21 +629,26 @@ namespace ImageViewer.Views
             _isApplyingEnglishInputMode = true;
             try
             {
+                // === 策略 1：WPF InputLanguageManager 切换到英文键盘 ===
                 var english = GetPreferredEnglishInputLanguage();
                 if (english != null)
                 {
                     InputLanguageManager.Current.CurrentInputLanguage = english;
                 }
 
+                // === 策略 2：WPF InputMethod 关闭 IME ===
                 InputMethod.SetPreferredImeState(this, InputMethodState.Off);
-
                 if (Keyboard.FocusedElement is DependencyObject focusedElement)
                 {
                     InputMethod.SetPreferredImeState(focusedElement, InputMethodState.Off);
                 }
+
+                // === 策略 3：Win32 API 强制关闭 IME 并切换到英文模式 ===
+                ForceDisableImeViaWin32();
             }
             catch
             {
+                // 输入法操作不应导致崩溃
             }
             finally
             {
@@ -629,10 +656,59 @@ namespace ImageViewer.Views
             }
         }
 
+        /// <summary>
+        /// 通过 Win32 IMM API 强制关闭 IME 输入法，切换到英文（半角）模式。
+        /// 这是最可靠的手段，能覆盖搜狗、微软拼音等第三方输入法。
+        /// </summary>
+        private void ForceDisableImeViaWin32()
+        {
+            try
+            {
+                if (PresentationSource.FromVisual(this) is not HwndSource hwndSource)
+                    return;
+
+                var hwnd = hwndSource.Handle;
+                if (hwnd == IntPtr.Zero)
+                    return;
+
+                var hIMC = ImmGetContext(hwnd);
+                if (hIMC == IntPtr.Zero)
+                    return;
+
+                try
+                {
+                    // 关闭 IME（中文输入状态 → 英文直接输入）
+                    ImmSetOpenStatus(hIMC, false);
+
+                    // 额外：将转换模式强制设为英文/半角
+                    ImmGetConversionStatus(hIMC, out int currentConversion, out int currentSentence);
+                    if (currentConversion != IME_CMODE_ALPHANUMERIC)
+                    {
+                        ImmSetConversionStatus(hIMC, IME_CMODE_ALPHANUMERIC, currentSentence);
+                    }
+                }
+                finally
+                {
+                    ImmReleaseContext(hwnd, hIMC);
+                }
+            }
+            catch
+            {
+                // Win32 调用失败不影响程序运行
+            }
+        }
         internal void ApplyStartupEnglishInputMode()
         {
+            // 立即尝试一次
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
+            // 窗口渲染完成后再试
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ApplyEnglishInputModeForWindow));
+            // 延迟 300ms 再试一次（某些输入法会在窗口显示后才激活）
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+            {
+                await Task.Delay(300);
+                ApplyEnglishInputModeForWindow();
+            }));
         }
 
         private bool TryHandleWindowShortcut(System.Windows.Input.KeyEventArgs e)
@@ -648,6 +724,23 @@ namespace ImageViewer.Views
 
             if (modifiers == ModifierKeys.Control)
             {
+                if (!typingText && ViewModel.IsMangaMode && !ViewModel.ShowWaterfallView)
+                {
+                    switch (key)
+                    {
+                        case Key.Left:
+                        case Key.Up:
+                        case Key.PageUp:
+                            ViewModel.GoPreviousCommand?.Execute(null);
+                            return true;
+                        case Key.Right:
+                        case Key.Down:
+                        case Key.PageDown:
+                            ViewModel.GoNextCommand?.Execute(null);
+                            return true;
+                    }
+                }
+
                 switch (key)
                 {
                     case Key.O:
@@ -703,16 +796,30 @@ namespace ImageViewer.Views
                 switch (key)
                 {
                     case Key.Left:
-                    case Key.Up:
                     case Key.A:
                     case Key.PageUp:
                         ViewModel.GoPreviousCommand?.Execute(null);
                         return true;
                     case Key.Right:
-                    case Key.Down:
                     case Key.D:
                     case Key.Space:
                     case Key.PageDown:
+                        ViewModel.GoNextCommand?.Execute(null);
+                        return true;
+                    case Key.Up:
+                        if (TryScrollMangaWithArrow(-1))
+                        {
+                            return true;
+                        }
+
+                        ViewModel.GoPreviousCommand?.Execute(null);
+                        return true;
+                    case Key.Down:
+                        if (TryScrollMangaWithArrow(1))
+                        {
+                            return true;
+                        }
+
                         ViewModel.GoNextCommand?.Execute(null);
                         return true;
                     case Key.Home:
@@ -760,6 +867,31 @@ namespace ImageViewer.Views
             }
 
             return false;
+        }
+
+        private bool TryScrollMangaWithArrow(int direction)
+        {
+            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView || direction == 0)
+            {
+                return false;
+            }
+
+            if (!MangaScrollViewer.IsLoaded || !MangaScrollViewer.IsVisible)
+            {
+                return true;
+            }
+
+            const double minStep = 40;
+            var maxStep = Math.Max(
+                800,
+                Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight));
+
+            direction = Math.Sign(direction);
+            var step = Math.Clamp(ViewModel.Settings.MangaKeyboardScrollStep, minStep, maxStep);
+            var targetOffset = MangaScrollViewer.VerticalOffset + (direction * step);
+            targetOffset = Math.Max(0, Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight));
+            MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
+            return true;
         }
 
         #endregion
@@ -2046,8 +2178,18 @@ namespace ImageViewer.Views
         /// </summary>
         private void Window_Activated(object sender, EventArgs e)
         {
-            // 默认启用：窗口激活时尽力切英文输入，并关闭本窗口 IME。
+            // 每次窗口激活（从其他应用切回来）时，重新强制英文模式。
+            // 因为用户可能在其他应用中使用了中文输入法，切回来时 OS 会恢复中文状态。
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
+            // 再延迟一次，防止某些输入法在激活后才切换
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+            {
+                await Task.Delay(150);
+                if (IsActive) // 确保窗口仍然是活动的
+                {
+                    ApplyEnglishInputModeForWindow();
+                }
+            }));
         }
 
 

@@ -54,6 +54,7 @@
     <s:String x:Key="SingleDoubleBarLayout_Side">侧边（纵向）</s:String>
 
     <s:String x:Key="Settings_MangaGap">漫画模式间隔(px)</s:String>
+    <s:String x:Key="Settings_MangaKeyboardScrollStep">漫画模式方向键滚动步长(px)</s:String>
 
     <!-- ==================== 幻灯片设置 ==================== -->
     <s:String x:Key="Settings_SlideshowTitle">幻灯片设置</s:String>

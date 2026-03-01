@@ -54,6 +54,7 @@
     <s:String x:Key="SingleDoubleBarLayout_Side">Side (Vertical)</s:String>
 
     <s:String x:Key="Settings_MangaGap">Manga Gap (px)</s:String>
+    <s:String x:Key="Settings_MangaKeyboardScrollStep">Manga Arrow Scroll Step (px)</s:String>
 
     <!-- ==================== Slideshow Settings ==================== -->
     <s:String x:Key="Settings_SlideshowTitle">Slideshow Settings</s:String>

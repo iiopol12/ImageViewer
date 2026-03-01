@@ -196,6 +196,9 @@ namespace ImageViewer.Models
         [ObservableProperty]
         private double _MangaGap = 4;
 
+        [ObservableProperty]
+        private double _mangaKeyboardScrollStep = 120;
+
         // === 全屏模式下底边栏/侧边栏自动显示设置 ===
         /// <summary>
         /// 单图/双页模式全屏时，鼠标靠近底部是否自动显示底边缩略图栏

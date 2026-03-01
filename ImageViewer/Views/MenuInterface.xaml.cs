@@ -87,6 +87,7 @@ namespace ImageViewer.Views
 
             DataContext = this;
 
+            ConfigureMangaKeyboardScrollStepBounds();
             LoadSettings();
             InitializeAssociationOptions();
             ShowPage(MenuPage.Settings);
@@ -95,9 +96,18 @@ namespace ImageViewer.Views
             PreloadSlider.ValueChanged += (s, e) => PreloadText.Text = ((int)e.NewValue).ToString();
             ThumbnailSlider.ValueChanged += (s, e) => ThumbnailText.Text = ((int)e.NewValue).ToString();
             MangaGapSlider.ValueChanged += (s, e) => MangaGapText.Text = ((int)e.NewValue).ToString();
+            MangaKeyboardScrollStepSlider.ValueChanged += MangaKeyboardScrollStepSlider_ValueChanged;
+            MangaKeyboardScrollStepTextBox.LostKeyboardFocus += MangaKeyboardScrollStepTextBox_LostKeyboardFocus;
+            MangaKeyboardScrollStepTextBox.PreviewKeyDown += MangaKeyboardScrollStepTextBox_PreviewKeyDown;
             MangaDecodeSlider.ValueChanged += (s, e) => MangaDecodeText.Text = ((int)e.NewValue).ToString();
 
             ShowFavoriteFoldersTab();
+        }
+
+        private void ConfigureMangaKeyboardScrollStepBounds()
+        {
+            var maxDimension = Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+            MangaKeyboardScrollStepSlider.Maximum = Math.Max(800, Math.Round(maxDimension));
         }
 
         private enum MenuPage
@@ -273,6 +283,11 @@ namespace ImageViewer.Views
             ThumbnailText.Text = _settings.ThumbnailSize.ToString();
             MangaGapSlider.Value = _settings.MangaGap;
             MangaGapText.Text = ((int)_settings.MangaGap).ToString();
+            MangaKeyboardScrollStepSlider.Value = Math.Clamp(
+                _settings.MangaKeyboardScrollStep,
+                MangaKeyboardScrollStepSlider.Minimum,
+                MangaKeyboardScrollStepSlider.Maximum);
+            MangaKeyboardScrollStepTextBox.Text = ((int)MangaKeyboardScrollStepSlider.Value).ToString();
             MangaDecodeSlider.Value = _settings.MangaDecodeWidth;
             MangaDecodeText.Text = _settings.MangaDecodeWidth.ToString();
 
@@ -324,6 +339,51 @@ namespace ImageViewer.Views
             }
         }
 
+        private void MangaKeyboardScrollStepSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (MangaKeyboardScrollStepTextBox == null)
+            {
+                return;
+            }
+
+            MangaKeyboardScrollStepTextBox.Text = ((int)e.NewValue).ToString();
+        }
+
+        private void MangaKeyboardScrollStepTextBox_LostKeyboardFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+        {
+            ApplyMangaKeyboardScrollStepInput();
+        }
+
+        private void MangaKeyboardScrollStepTextBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Enter)
+            {
+                return;
+            }
+
+            ApplyMangaKeyboardScrollStepInput();
+            e.Handled = true;
+        }
+
+        private void ApplyMangaKeyboardScrollStepInput()
+        {
+            if (MangaKeyboardScrollStepSlider == null || MangaKeyboardScrollStepTextBox == null)
+            {
+                return;
+            }
+
+            var currentValue = MangaKeyboardScrollStepSlider.Value;
+            if (!double.TryParse(MangaKeyboardScrollStepTextBox.Text?.Trim(), out var input))
+            {
+                MangaKeyboardScrollStepTextBox.Text = ((int)currentValue).ToString();
+                return;
+            }
+
+            var clamped = Math.Clamp(input, MangaKeyboardScrollStepSlider.Minimum, MangaKeyboardScrollStepSlider.Maximum);
+            MangaKeyboardScrollStepSlider.Value = clamped;
+            MangaKeyboardScrollStepTextBox.Text = ((int)clamped).ToString();
+        }
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
 
@@ -367,6 +427,10 @@ namespace ImageViewer.Views
             _settings.PreloadCount = (int)PreloadSlider.Value;
             _settings.ThumbnailSize = (int)ThumbnailSlider.Value;
             _settings.MangaGap = MangaGapSlider.Value;
+            _settings.MangaKeyboardScrollStep = Math.Clamp(
+                MangaKeyboardScrollStepSlider.Value,
+                MangaKeyboardScrollStepSlider.Minimum,
+                MangaKeyboardScrollStepSlider.Maximum);
             _settings.MangaDecodeWidth = (int)MangaDecodeSlider.Value;
 
             if (ArchiveStrategyComboBox.SelectedItem is ComboBoxItem archiveItem && archiveItem.Tag is ArchiveLoadStrategy strategy)
