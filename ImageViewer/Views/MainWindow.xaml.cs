@@ -54,6 +54,9 @@ namespace ImageViewer.Views
         private bool _isMangaDragging;      // 漫画模式是否正在拖拽
         private Point _mangaDragStartPoint; // 漫画模式拖拽起点
         private double _mangaDragStartOffset; // 漫画模式拖拽起始滚动位置
+        private const int MangaViewportLoadIndexThreshold = 1;
+        private int _lastMangaViewportLoadIndex = -1;
+        private bool _mangaViewportLoadPending;
 
         // 最大化窗口拖动相关字段
         private Point _dragStartMousePosition;      // 开始拖动时的鼠标位置
@@ -77,8 +80,10 @@ namespace ImageViewer.Views
 
         // 鼠标光标自动隐藏相关
         private readonly DispatcherTimer _cursorHideTimer;// 光标隐藏计时器
+        private readonly DispatcherTimer _mangaAutoScrollTimer;
         private bool _isCursorHidden;                     // 光标是否已隐藏
         private readonly TimeSpan _cursorHideDelay = TimeSpan.FromSeconds(3);
+        private DateTime _lastMangaAutoScrollTickUtc;
         private bool _isApplyingEnglishInputMode;
 
         private bool _mangaCenterPending;
@@ -130,6 +135,11 @@ namespace ImageViewer.Views
                 Interval = _cursorHideDelay
             };
             _cursorHideTimer.Tick += CursorHideTimer_Tick;
+            _mangaAutoScrollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _mangaAutoScrollTimer.Tick += MangaAutoScrollTimer_Tick;
             _fullScreenBarHideTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(1)
@@ -728,14 +738,20 @@ namespace ImageViewer.Views
                 {
                     switch (key)
                     {
+                        case Key.Space:
+                        case Key.S:
+                            ViewModel.ToggleMangaAutoScrollCommand?.Execute(null);
+                            return true;
                         case Key.Left:
                         case Key.Up:
                         case Key.PageUp:
+                            PauseMangaAutoScrollForUserInteraction();
                             ViewModel.GoPreviousCommand?.Execute(null);
                             return true;
                         case Key.Right:
                         case Key.Down:
                         case Key.PageDown:
+                            PauseMangaAutoScrollForUserInteraction();
                             ViewModel.GoNextCommand?.Execute(null);
                             return true;
                     }
@@ -798,12 +814,14 @@ namespace ImageViewer.Views
                     case Key.Left:
                     case Key.A:
                     case Key.PageUp:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.GoPreviousCommand?.Execute(null);
                         return true;
                     case Key.Right:
                     case Key.D:
                     case Key.Space:
                     case Key.PageDown:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.GoNextCommand?.Execute(null);
                         return true;
                     case Key.Up:
@@ -823,9 +841,11 @@ namespace ImageViewer.Views
                         ViewModel.GoNextCommand?.Execute(null);
                         return true;
                     case Key.Home:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.GoToFirstCommand?.Execute(null);
                         return true;
                     case Key.End:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.GoToLastCommand?.Execute(null);
                         return true;
                     case Key.F11:
@@ -848,10 +868,12 @@ namespace ImageViewer.Views
                         return true;
                     case Key.Add:
                     case Key.OemPlus:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.ZoomInCommand?.Execute(null);
                         return true;
                     case Key.Subtract:
                     case Key.OemMinus:
+                        PauseMangaAutoScrollForUserInteraction();
                         ViewModel.ZoomOutCommand?.Execute(null);
                         return true;
                     case Key.Delete:
@@ -890,6 +912,7 @@ namespace ImageViewer.Views
             var step = Math.Clamp(ViewModel.Settings.MangaKeyboardScrollStep, minStep, maxStep);
             var targetOffset = MangaScrollViewer.VerticalOffset + (direction * step);
             targetOffset = Math.Max(0, Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight));
+            PauseMangaAutoScrollForUserInteraction();
             MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
             return true;
         }
@@ -1380,6 +1403,7 @@ namespace ImageViewer.Views
 
             // 停止全屏栏隐藏计时器
             _fullScreenBarHideTimer?.Stop();
+            _mangaAutoScrollTimer?.Stop();
 
             _folderSwitchThumbnailCts?.Cancel();
             _folderSwitchThumbnailCts?.Dispose();
@@ -2485,6 +2509,7 @@ namespace ImageViewer.Views
                 }
                 else if (ViewModel.IsMangaMode)
                 {
+                    PauseMangaAutoScrollForUserInteraction();
                     HandleMangaZoomWithMouseWheel(e);
                 }
                 else
@@ -2504,6 +2529,10 @@ namespace ImageViewer.Views
                     ViewModel.HandleMouseWheel(e.Delta, ctrlPressed);
                     e.Handled = true;
                 }
+                else if (ViewModel.IsMangaMode)
+                {
+                    PauseMangaAutoScrollForUserInteraction();
+                }
             }
             else if (ViewModel.Settings.ScrollWheelBehavior == ScrollWheelBehavior.Zoom)
             {
@@ -2514,6 +2543,7 @@ namespace ImageViewer.Views
                 }
                 else if (ViewModel.IsMangaMode)
                 {
+                    PauseMangaAutoScrollForUserInteraction();
                     HandleMangaZoomWithMouseWheel(e);
                 }
                 else
@@ -2591,6 +2621,7 @@ namespace ImageViewer.Views
             {
                 if (ViewModel.IsMangaMode)
                 {
+                    PauseMangaAutoScrollForUserInteraction();
                     HandleMangaZoomWithMouseWheel(e);
                 }
                 else
@@ -2768,6 +2799,9 @@ namespace ImageViewer.Views
                     HandleSlideShowChange();
                     RequestCenterMangaCurrentImage();
                     break;
+                case nameof(MainViewModel.IsMangaAutoScrollActive):
+                    HandleMangaAutoScrollChange();
+                    break;
                 case nameof(MainViewModel.IsRenamingFileName):
                     if (ViewModel.IsRenamingFileName && _isFolderSwitchOpen)
                     {
@@ -2899,6 +2933,73 @@ namespace ImageViewer.Views
                 _cursorHideTimer.Stop();
                 ShowCursor();
             }
+        }
+
+        private void HandleMangaAutoScrollChange()
+        {
+            if (ViewModel.IsMangaAutoScrollActive)
+            {
+                _lastMangaAutoScrollTickUtc = DateTime.UtcNow;
+                _mangaAutoScrollTimer.Start();
+            }
+            else
+            {
+                _mangaAutoScrollTimer.Stop();
+            }
+        }
+
+        private void MangaAutoScrollTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!ViewModel.IsMangaAutoScrollActive)
+            {
+                _mangaAutoScrollTimer.Stop();
+                return;
+            }
+
+            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView || ViewModel.Images.Count == 0)
+            {
+                ViewModel.StopMangaAutoScroll();
+                return;
+            }
+
+            if (!MangaScrollViewer.IsLoaded || !MangaScrollViewer.IsVisible)
+            {
+                _lastMangaAutoScrollTickUtc = DateTime.UtcNow;
+                return;
+            }
+
+            if (MangaScrollViewer.ScrollableHeight <= 0 ||
+                MangaScrollViewer.VerticalOffset >= MangaScrollViewer.ScrollableHeight - 0.5)
+            {
+                MangaScrollViewer.ScrollToVerticalOffset(MangaScrollViewer.ScrollableHeight);
+                ViewModel.StopMangaAutoScroll("已到达底部，漫画自动滚动已停止");
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            var elapsedSeconds = Math.Clamp((now - _lastMangaAutoScrollTickUtc).TotalSeconds, 0, 0.1);
+            _lastMangaAutoScrollTickUtc = now;
+
+            var speed = Math.Clamp(ViewModel.Settings.MangaAutoScrollSpeed, 20, 2000);
+            var targetOffset = MangaScrollViewer.VerticalOffset + speed * elapsedSeconds;
+            targetOffset = Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight);
+
+            MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
+
+            if (targetOffset >= MangaScrollViewer.ScrollableHeight - 0.5)
+            {
+                ViewModel.StopMangaAutoScroll("已到达底部，漫画自动滚动已停止");
+            }
+        }
+
+        private void PauseMangaAutoScrollForUserInteraction()
+        {
+            if (!ViewModel.IsMangaAutoScrollActive)
+            {
+                return;
+            }
+
+            ViewModel.StopMangaAutoScroll("漫画自动滚动已暂停");
         }
 
 
@@ -3311,6 +3412,7 @@ namespace ImageViewer.Views
             // 漫画模式普通点击：只切换当前图片，不离开漫画模式，也不产生选中描边
             if (ViewModel.IsMangaMode && !ViewModel.ShowWaterfallView)
             {
+                PauseMangaAutoScrollForUserInteraction();
                 if (ViewModel.CurrentIndex != index)
                 {
                     ViewModel.CurrentIndex = index;
@@ -3340,6 +3442,7 @@ namespace ImageViewer.Views
             // 冒泡阶段的双击处理
             if (e.ClickCount == 2)
             {
+                PauseMangaAutoScrollForUserInteraction();
                 ToggleFullScreen();
                 e.Handled = true;
             }
@@ -3352,6 +3455,7 @@ namespace ImageViewer.Views
             // 隧道阶段也处理双击，确保漫画模式下双击能够进入/退出全屏
             if (e.ClickCount == 2)
             {
+                PauseMangaAutoScrollForUserInteraction();
                 ToggleFullScreen();
                 e.Handled = true;
                 ResetMangaDragState();
@@ -3360,6 +3464,8 @@ namespace ImageViewer.Views
 
             if (!ViewModel.IsMangaMode)
                 return;
+
+            PauseMangaAutoScrollForUserInteraction();
 
             if (IsScrollBarSource(e.OriginalSource as DependencyObject))
                 return;
@@ -3431,10 +3537,87 @@ namespace ImageViewer.Views
             if (scrollViewer == null) return;
             // 计算视口范围
             var viewportTop = scrollViewer.VerticalOffset;
-            var viewportBottom = viewportTop + scrollViewer.ViewportHeight;
-            var viewportCenter = viewportTop + scrollViewer.ViewportHeight / 2;
 
             ViewModel.ScrollOffset = viewportTop;
+            ScheduleMangaViewportImageRequest(scrollViewer);
+        }
+
+        private void ScheduleMangaViewportImageRequest(ScrollViewer scrollViewer)
+        {
+            if (_mangaViewportLoadPending)
+            {
+                return;
+            }
+
+            _mangaViewportLoadPending = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _mangaViewportLoadPending = false;
+                RequestMangaViewportImagesForScroll(scrollViewer);
+            }), DispatcherPriority.Background);
+        }
+
+        private void RequestMangaViewportImagesForScroll(ScrollViewer scrollViewer)
+        {
+            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView || ViewModel.Images.Count == 0)
+            {
+                return;
+            }
+
+            var centerIndex = FindMangaViewportCenterIndex(scrollViewer);
+            if (centerIndex < 0)
+            {
+                centerIndex = Math.Clamp(ViewModel.CurrentIndex, 0, ViewModel.Images.Count - 1);
+            }
+
+            if (centerIndex < 0 || Math.Abs(centerIndex - _lastMangaViewportLoadIndex) < MangaViewportLoadIndexThreshold)
+            {
+                return;
+            }
+
+            _lastMangaViewportLoadIndex = centerIndex;
+            ViewModel.RequestMangaViewportImages(centerIndex);
+        }
+
+        private int FindMangaViewportCenterIndex(ScrollViewer scrollViewer)
+        {
+            if (MangaItemsControl == null || ViewModel.Images.Count == 0)
+            {
+                return -1;
+            }
+
+            var viewportCenter = scrollViewer.ViewportHeight / 2;
+            var bestIndex = -1;
+            var bestDistance = double.MaxValue;
+
+            MangaItemsControl.UpdateLayout();
+
+            for (var i = 0; i < ViewModel.Images.Count; i++)
+            {
+                if (MangaItemsControl.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container ||
+                    container.ActualHeight <= 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var centerInViewer = container.TransformToVisual(scrollViewer)
+                        .Transform(new Point(container.ActualWidth / 2, container.ActualHeight / 2));
+                    var distance = Math.Abs(centerInViewer.Y - viewportCenter);
+
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        bestIndex = i;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return bestIndex;
         }
 
         private void ResetMangaDragState()

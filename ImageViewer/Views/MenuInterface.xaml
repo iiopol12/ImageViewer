@@ -149,6 +149,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Settings_DefaultViewMode}"
@@ -223,6 +224,21 @@
                                     <TextBox x:Name="MangaKeyboardScrollStepTextBox"
                              Width="64"
                              Text="120"
+                             Foreground="{DynamicResource ForegroundBrush}"
+                             VerticalAlignment="Center"
+                             VerticalContentAlignment="Center"
+                             HorizontalContentAlignment="Center"
+                             Margin="12,0,0,0"/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="9" Grid.Column="0" Text="{DynamicResource Settings_MangaAutoScrollSpeed}"
+                              Foreground="{DynamicResource ForegroundDimBrush}" VerticalAlignment="Center" Margin="0,12,0,0"/>
+                                <StackPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Slider x:Name="MangaAutoScrollSpeedSlider" Width="150" Minimum="20" Maximum="500"
+                         Value="100" TickFrequency="10" IsSnapToTickEnabled="True"/>
+                                    <TextBox x:Name="MangaAutoScrollSpeedTextBox"
+                             Width="64"
+                             Text="100"
                              Foreground="{DynamicResource ForegroundBrush}"
                              VerticalAlignment="Center"
                              VerticalContentAlignment="Center"

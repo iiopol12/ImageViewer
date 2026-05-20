@@ -55,6 +55,7 @@
 
     <s:String x:Key="Settings_MangaGap">Manga Gap (px)</s:String>
     <s:String x:Key="Settings_MangaKeyboardScrollStep">Manga Arrow Scroll Step (px)</s:String>
+    <s:String x:Key="Settings_MangaAutoScrollSpeed">Manga Auto Scroll Speed (px/s)</s:String>
 
     <!-- ==================== Slideshow Settings ==================== -->
     <s:String x:Key="Settings_SlideshowTitle">Slideshow Settings</s:String>
@@ -197,6 +198,7 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="ToolTip_SwitchToFitWindow">Switch to Fit Window (Ctrl+0)</s:String>
     <s:String x:Key="ToolTip_SingleMode">Single Image Mode</s:String>
     <s:String x:Key="ToolTip_MangaMode">Manga Mode</s:String>
+    <s:String x:Key="ToolTip_MangaAutoScroll">Manga Auto Scroll (Ctrl+S)</s:String>
     <s:String x:Key="ToolTip_DoublePageMode">Double Page Mode</s:String>
     <s:String x:Key="ToolTip_Rotate90">Rotate 90°</s:String>
     <s:String x:Key="ToolTip_Bookmark">Bookmark (B)</s:String>

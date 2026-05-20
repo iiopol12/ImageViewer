@@ -55,6 +55,7 @@
 
     <s:String x:Key="Settings_MangaGap">漫画模式间隔(px)</s:String>
     <s:String x:Key="Settings_MangaKeyboardScrollStep">漫画模式方向键滚动步长(px)</s:String>
+    <s:String x:Key="Settings_MangaAutoScrollSpeed">漫画自动滚动速度(px/s)</s:String>
 
     <!-- ==================== 幻灯片设置 ==================== -->
     <s:String x:Key="Settings_SlideshowTitle">幻灯片设置</s:String>
@@ -197,6 +198,7 @@
     <s:String x:Key="ToolTip_SwitchToFitWindow">切换到适应窗口 (Ctrl+0)</s:String>
     <s:String x:Key="ToolTip_SingleMode">单图模式</s:String>
     <s:String x:Key="ToolTip_MangaMode">漫画模式</s:String>
+    <s:String x:Key="ToolTip_MangaAutoScroll">漫画自动滚动 (Ctrl+S)</s:String>
     <s:String x:Key="ToolTip_DoublePageMode">双页模式</s:String>
     <s:String x:Key="ToolTip_Rotate90">旋转90°</s:String>
     <s:String x:Key="ToolTip_Bookmark">书签 (B)</s:String>

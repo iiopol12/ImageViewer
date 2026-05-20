@@ -99,6 +99,9 @@ namespace ImageViewer.Views
             MangaKeyboardScrollStepSlider.ValueChanged += MangaKeyboardScrollStepSlider_ValueChanged;
             MangaKeyboardScrollStepTextBox.LostKeyboardFocus += MangaKeyboardScrollStepTextBox_LostKeyboardFocus;
             MangaKeyboardScrollStepTextBox.PreviewKeyDown += MangaKeyboardScrollStepTextBox_PreviewKeyDown;
+            MangaAutoScrollSpeedSlider.ValueChanged += MangaAutoScrollSpeedSlider_ValueChanged;
+            MangaAutoScrollSpeedTextBox.LostKeyboardFocus += MangaAutoScrollSpeedTextBox_LostKeyboardFocus;
+            MangaAutoScrollSpeedTextBox.PreviewKeyDown += MangaAutoScrollSpeedTextBox_PreviewKeyDown;
             MangaDecodeSlider.ValueChanged += (s, e) => MangaDecodeText.Text = ((int)e.NewValue).ToString();
 
             ShowFavoriteFoldersTab();
@@ -288,6 +291,11 @@ namespace ImageViewer.Views
                 MangaKeyboardScrollStepSlider.Minimum,
                 MangaKeyboardScrollStepSlider.Maximum);
             MangaKeyboardScrollStepTextBox.Text = ((int)MangaKeyboardScrollStepSlider.Value).ToString();
+            MangaAutoScrollSpeedSlider.Value = Math.Clamp(
+                _settings.MangaAutoScrollSpeed,
+                MangaAutoScrollSpeedSlider.Minimum,
+                MangaAutoScrollSpeedSlider.Maximum);
+            MangaAutoScrollSpeedTextBox.Text = ((int)MangaAutoScrollSpeedSlider.Value).ToString();
             MangaDecodeSlider.Value = _settings.MangaDecodeWidth;
             MangaDecodeText.Text = _settings.MangaDecodeWidth.ToString();
 
@@ -384,6 +392,51 @@ namespace ImageViewer.Views
             MangaKeyboardScrollStepTextBox.Text = ((int)clamped).ToString();
         }
 
+        private void MangaAutoScrollSpeedSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (MangaAutoScrollSpeedTextBox == null)
+            {
+                return;
+            }
+
+            MangaAutoScrollSpeedTextBox.Text = ((int)e.NewValue).ToString();
+        }
+
+        private void MangaAutoScrollSpeedTextBox_LostKeyboardFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+        {
+            ApplyMangaAutoScrollSpeedInput();
+        }
+
+        private void MangaAutoScrollSpeedTextBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Enter)
+            {
+                return;
+            }
+
+            ApplyMangaAutoScrollSpeedInput();
+            e.Handled = true;
+        }
+
+        private void ApplyMangaAutoScrollSpeedInput()
+        {
+            if (MangaAutoScrollSpeedSlider == null || MangaAutoScrollSpeedTextBox == null)
+            {
+                return;
+            }
+
+            var currentValue = MangaAutoScrollSpeedSlider.Value;
+            if (!double.TryParse(MangaAutoScrollSpeedTextBox.Text?.Trim(), out var input))
+            {
+                MangaAutoScrollSpeedTextBox.Text = ((int)currentValue).ToString();
+                return;
+            }
+
+            var clamped = Math.Clamp(input, MangaAutoScrollSpeedSlider.Minimum, MangaAutoScrollSpeedSlider.Maximum);
+            MangaAutoScrollSpeedSlider.Value = clamped;
+            MangaAutoScrollSpeedTextBox.Text = ((int)clamped).ToString();
+        }
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
 
@@ -431,6 +484,10 @@ namespace ImageViewer.Views
                 MangaKeyboardScrollStepSlider.Value,
                 MangaKeyboardScrollStepSlider.Minimum,
                 MangaKeyboardScrollStepSlider.Maximum);
+            _settings.MangaAutoScrollSpeed = Math.Clamp(
+                MangaAutoScrollSpeedSlider.Value,
+                MangaAutoScrollSpeedSlider.Minimum,
+                MangaAutoScrollSpeedSlider.Maximum);
             _settings.MangaDecodeWidth = (int)MangaDecodeSlider.Value;
 
             if (ArchiveStrategyComboBox.SelectedItem is ComboBoxItem archiveItem && archiveItem.Tag is ArchiveLoadStrategy strategy)

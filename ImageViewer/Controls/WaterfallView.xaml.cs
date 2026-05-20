@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
@@ -16,14 +18,22 @@ namespace ImageViewer.Controls
     public partial class WaterfallView : UserControl
     {
         private const double SelectionDragThreshold = 4;
+        private const double BaseItemWidth = 180;
+        private const double BaseItemHeight = 140;
+        private const double ItemHorizontalMargin = 8;
         private bool _isSelecting;
         private bool _selectionHasDragged;
         private Point _selectionStart;
         private INotifyCollectionChanged? _collectionChanged;
+        private ScrollViewer? _waterfallScrollViewer;
+
+        public ObservableCollection<IReadOnlyList<ImageInfo>> Rows { get; } = new();
 
         public WaterfallView()
         {
             InitializeComponent();
+            Loaded += (_, _) => RebuildRows();
+            SizeChanged += (_, _) => RebuildRows();
         }
 
         public static readonly DependencyProperty ItemsSourceProperty =
@@ -38,12 +48,32 @@ namespace ImageViewer.Controls
 
         public static readonly DependencyProperty ZoomLevelProperty =
             DependencyProperty.Register(nameof(ZoomLevel), typeof(double), typeof(WaterfallView),
-                new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault));
+                new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnZoomLevelChanged));
 
         public double ZoomLevel
         {
             get => (double)GetValue(ZoomLevelProperty);
             set => SetValue(ZoomLevelProperty, value);
+        }
+
+        public static readonly DependencyProperty ItemWidthProperty =
+            DependencyProperty.Register(nameof(ItemWidth), typeof(double), typeof(WaterfallView),
+                new PropertyMetadata(BaseItemWidth));
+
+        public double ItemWidth
+        {
+            get => (double)GetValue(ItemWidthProperty);
+            private set => SetValue(ItemWidthProperty, value);
+        }
+
+        public static readonly DependencyProperty ItemHeightProperty =
+            DependencyProperty.Register(nameof(ItemHeight), typeof(double), typeof(WaterfallView),
+                new PropertyMetadata(BaseItemHeight));
+
+        public double ItemHeight
+        {
+            get => (double)GetValue(ItemHeightProperty);
+            private set => SetValue(ItemHeightProperty, value);
         }
 
         public static readonly DependencyProperty IsActiveProperty =
@@ -96,7 +126,55 @@ namespace ImageViewer.Controls
             {
                 control.DetachItems(e.OldValue as IEnumerable);
                 control.AttachItems(e.NewValue as IEnumerable);
+                control.RebuildRows();
                 control.UpdateSelectionState();
+            }
+        }
+
+        private static void OnZoomLevelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is WaterfallView control)
+            {
+                control.UpdateItemSize();
+                control.RebuildRows();
+            }
+        }
+
+        private ScrollViewer? WaterfallScrollViewer =>
+            _waterfallScrollViewer ??= FindVisualChild<ScrollViewer>(WaterfallRowsListBox);
+
+        private void UpdateItemSize()
+        {
+            var zoom = Math.Clamp(ZoomLevel, 0.2, 3.0);
+            ItemWidth = BaseItemWidth * zoom;
+            ItemHeight = BaseItemHeight * zoom;
+        }
+
+        private void RebuildRows()
+        {
+            UpdateItemSize();
+            Rows.Clear();
+
+            var images = ItemsSource?.OfType<ImageInfo>().ToList();
+            if (images == null || images.Count == 0)
+            {
+                return;
+            }
+
+            var availableWidth = WaterfallRowsListBox?.ActualWidth > 0
+                ? WaterfallRowsListBox.ActualWidth
+                : ActualWidth;
+            if (availableWidth <= 0)
+            {
+                availableWidth = 800;
+            }
+
+            var itemOuterWidth = Math.Max(1, ItemWidth + ItemHorizontalMargin);
+            var itemsPerRow = Math.Max(1, (int)(availableWidth / itemOuterWidth));
+
+            for (var i = 0; i < images.Count; i += itemsPerRow)
+            {
+                Rows.Add(images.Skip(i).Take(itemsPerRow).ToList());
             }
         }
 
@@ -152,6 +230,7 @@ namespace ImageViewer.Controls
                 }
             }
 
+            RebuildRows();
             UpdateSelectionState();
         }
 
@@ -200,15 +279,19 @@ namespace ImageViewer.Controls
             if (!IsActive || ItemsSource == null)
                 return;
 
-            Point mousePos = e.GetPosition(WaterfallScrollViewer);
+            var scrollViewer = WaterfallScrollViewer;
+            if (scrollViewer == null)
+                return;
+
+            Point mousePos = e.GetPosition(scrollViewer);
 
             double horizontalRatio = 0;
             double verticalRatio = 0;
 
-            if (WaterfallScrollViewer.ViewportWidth > 0 && WaterfallScrollViewer.ViewportHeight > 0)
+            if (scrollViewer.ViewportWidth > 0 && scrollViewer.ViewportHeight > 0)
             {
-                horizontalRatio = (WaterfallScrollViewer.HorizontalOffset + mousePos.X) / WaterfallScrollViewer.ExtentWidth;
-                verticalRatio = (WaterfallScrollViewer.VerticalOffset + mousePos.Y) / WaterfallScrollViewer.ExtentHeight;
+                horizontalRatio = (scrollViewer.HorizontalOffset + mousePos.X) / scrollViewer.ExtentWidth;
+                verticalRatio = (scrollViewer.VerticalOffset + mousePos.Y) / scrollViewer.ExtentHeight;
             }
 
             double currentZoom = ZoomLevel;
@@ -224,16 +307,19 @@ namespace ImageViewer.Controls
 
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (WaterfallScrollViewer.ExtentWidth > 0 && WaterfallScrollViewer.ExtentHeight > 0)
+                var currentScrollViewer = WaterfallScrollViewer;
+                if (currentScrollViewer != null &&
+                    currentScrollViewer.ExtentWidth > 0 &&
+                    currentScrollViewer.ExtentHeight > 0)
                 {
-                    double newHorizontalOffset = horizontalRatio * WaterfallScrollViewer.ExtentWidth - mousePos.X;
-                    double newVerticalOffset = verticalRatio * WaterfallScrollViewer.ExtentHeight - mousePos.Y;
+                    double newHorizontalOffset = horizontalRatio * currentScrollViewer.ExtentWidth - mousePos.X;
+                    double newVerticalOffset = verticalRatio * currentScrollViewer.ExtentHeight - mousePos.Y;
 
-                    newHorizontalOffset = Math.Max(0, Math.Min(newHorizontalOffset, WaterfallScrollViewer.ScrollableWidth));
-                    newVerticalOffset = Math.Max(0, Math.Min(newVerticalOffset, WaterfallScrollViewer.ScrollableHeight));
+                    newHorizontalOffset = Math.Max(0, Math.Min(newHorizontalOffset, currentScrollViewer.ScrollableWidth));
+                    newVerticalOffset = Math.Max(0, Math.Min(newVerticalOffset, currentScrollViewer.ScrollableHeight));
 
-                    WaterfallScrollViewer.ScrollToHorizontalOffset(newHorizontalOffset);
-                    WaterfallScrollViewer.ScrollToVerticalOffset(newVerticalOffset);
+                    currentScrollViewer.ScrollToHorizontalOffset(newHorizontalOffset);
+                    currentScrollViewer.ScrollToVerticalOffset(newVerticalOffset);
                 }
             }), DispatcherPriority.Loaded);
         }
@@ -288,8 +374,7 @@ namespace ImageViewer.Controls
                 return list.IndexOf(imageInfo);
             }
 
-            var items = WaterfallItemsControl.Items;
-            return items.IndexOf(imageInfo);
+            return ItemsSource?.OfType<ImageInfo>().ToList().IndexOf(imageInfo) ?? -1;
         }
 
         private void WaterfallScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -317,7 +402,7 @@ namespace ImageViewer.Controls
             _selectionStart = e.GetPosition(WaterfallSelectionCanvas);
 
             HideSelectionVisual();
-            WaterfallScrollViewer.CaptureMouse();
+            WaterfallRowsListBox.CaptureMouse();
             e.Handled = true;
         }
 
@@ -349,9 +434,9 @@ namespace ImageViewer.Controls
             if (!_isSelecting || WaterfallSelectionCanvas == null)
                 return;
 
-            if (WaterfallScrollViewer.IsMouseCaptured)
+            if (WaterfallRowsListBox.IsMouseCaptured)
             {
-                WaterfallScrollViewer.ReleaseMouseCapture();
+                WaterfallRowsListBox.ReleaseMouseCapture();
             }
 
             var endPoint = e.GetPosition(WaterfallSelectionCanvas);
@@ -434,16 +519,15 @@ namespace ImageViewer.Controls
 
         private void ToggleSelection(Rect selectionRect)
         {
-            if (selectionRect.Width <= 0 || selectionRect.Height <= 0 || WaterfallItemsControl == null ||
-                WaterfallSelectionCanvas == null)
+            if (selectionRect.Width <= 0 || selectionRect.Height <= 0 || WaterfallSelectionCanvas == null)
             {
                 return;
             }
 
-            for (int i = 0; i < WaterfallItemsControl.Items.Count; i++)
+            foreach (var container in FindVisualChildren<FrameworkElement>(WaterfallRowsListBox)
+                         .Where(fe => fe.Tag is ImageInfo))
             {
-                if (WaterfallItemsControl.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container ||
-                    !container.IsVisible ||
+                if (!container.IsVisible ||
                     container.RenderSize.Width <= 0 ||
                     container.RenderSize.Height <= 0)
                 {
@@ -455,7 +539,7 @@ namespace ImageViewer.Controls
 
                 if (selectionRect.IntersectsWith(itemRect))
                 {
-                    if (WaterfallItemsControl.Items[i] is ImageInfo imageInfo)
+                    if (container.Tag is ImageInfo imageInfo)
                     {
                         imageInfo.IsSelected = !imageInfo.IsSelected;
                     }
@@ -488,6 +572,43 @@ namespace ImageViewer.Controls
                 current = VisualTreeHelper.GetParent(current);
             }
             return null;
+        }
+
+        private static T? FindVisualChild<T>(DependencyObject source) where T : DependencyObject
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
+            {
+                var child = VisualTreeHelper.GetChild(source, i);
+                if (child is T typed)
+                {
+                    return typed;
+                }
+
+                var nested = FindVisualChild<T>(child);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+
+            return null;
+        }
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject source) where T : DependencyObject
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
+            {
+                var child = VisualTreeHelper.GetChild(source, i);
+                if (child is T typed)
+                {
+                    yield return typed;
+                }
+
+                foreach (var nested in FindVisualChildren<T>(child))
+                {
+                    yield return nested;
+                }
+            }
         }
     }
 }

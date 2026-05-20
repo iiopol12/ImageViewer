@@ -39,17 +39,16 @@ namespace ImageViewer.ViewModels
         // === 取消令牌 ===
         private CancellationTokenSource? _preloadCts;   // 预加载取消令牌
         private CancellationTokenSource? _thumbnailCts; // 缩略图加载取消令牌
+        private CancellationTokenSource? _mangaViewportCts;
 
         // === 状态标志 ===
         private bool _suppressIndexChangeHandling;  // 抑制索引变化处理标志
-
-        // === 并发控制 ===
-        private readonly SemaphoreSlim _thumbnailSemaphore = new SemaphoreSlim(4); // 限制并发数为4
 
         private bool _hasSavedViewStateBeforeAnimatedGif;
         private bool _fitToWindowBeforeAnimatedGif;
         private double _zoomLevelBeforeAnimatedGif = 1.0;
         private int _loadCurrentImageRequestId;
+        private const int MangaViewportFullImageRadius = 3;
 
         private const double GcjA = 6378245.0;
         private const double GcjEe = 0.00669342162296594323;
@@ -171,6 +170,10 @@ namespace ImageViewer.ViewModels
         // === 幻灯片是否激活 ===
         [ObservableProperty]
         private bool _isSlideShowActive;
+
+        [ObservableProperty]
+        private bool _isMangaAutoScrollActive;
+
         // === 是否正在繁忙加载 ===
         [ObservableProperty]
         private bool _isBusyLoading;
@@ -287,10 +290,20 @@ namespace ImageViewer.ViewModels
             OnPropertyChanged(nameof(ActiveZoomLevel));
             if (value != ViewMode.Manga)
             {
+                StopMangaAutoScroll();
                 IsMangaOverviewVisible = false;
 
             }
         }
+
+        partial void OnShowWaterfallViewChanged(bool value)
+        {
+            if (value)
+            {
+                StopMangaAutoScroll();
+            }
+        }
+
         partial void OnCurrentFolderPathChanged(string value)
         {
             OnPropertyChanged(nameof(IsCurrentFolderBookmarked));
@@ -564,7 +577,7 @@ namespace ImageViewer.ViewModels
             if (CurrentViewMode == ViewMode.Manga)
             {
 
-                // 重新加载当前图片以适应新模式
+                // 重新加载当前图片附近的漫画页以适应新模式
                 _ = LoadMangaModeImages();
             }
             //加载现在图片
@@ -621,7 +634,7 @@ namespace ImageViewer.ViewModels
 
             if (CurrentViewMode == ViewMode.Manga)
             {
-                _ = LoadMangaImagesAsync(CancellationToken.None);
+                RequestMangaViewportImages(CurrentIndex);
             }
 
             _ = LoadCurrentImage();
@@ -639,6 +652,45 @@ namespace ImageViewer.ViewModels
                 StartSlideShow();
             }
         }
+
+        [RelayCommand]
+        private void ToggleMangaAutoScroll()
+        {
+            if (IsMangaAutoScrollActive)
+            {
+                StopMangaAutoScroll("漫画自动滚动已暂停");
+                return;
+            }
+
+            if (!HasImages || !IsMangaMode || ShowWaterfallView)
+            {
+                StatusMessage = "漫画自动滚动仅在漫画模式可用";
+                return;
+            }
+
+            if (IsSlideShowActive)
+            {
+                StopSlideShow();
+            }
+
+            IsMangaAutoScrollActive = true;
+            StatusMessage = "漫画自动滚动中...";
+        }
+
+        public void StopMangaAutoScroll(string? statusMessage = null)
+        {
+            if (!IsMangaAutoScrollActive)
+            {
+                return;
+            }
+
+            IsMangaAutoScrollActive = false;
+            if (!string.IsNullOrWhiteSpace(statusMessage))
+            {
+                StatusMessage = statusMessage;
+            }
+        }
+
         /// <summary>旋转90度命令</summary>
         [RelayCommand]
         private async Task RotateImage(double angle)
@@ -2647,8 +2699,6 @@ namespace ImageViewer.ViewModels
         /// </summary>
         private async Task LoadThumbnailsAsync()
         {
-
-
             // 取消之前的缩略图加载
             _thumbnailCts?.Cancel();
             _thumbnailCts = new CancellationTokenSource();
@@ -2656,36 +2706,20 @@ namespace ImageViewer.ViewModels
 
             try
             {
-                // ✓ 并发加载缩略图，限制同时4个线程
-                var tasks = Images.Select(async image =>
+                var pendingImages = Images
+                    .Where(image => image.Thumbnail == null)
+                    .ToList();
+
+                if (pendingImages.Count == 0)
                 {
-                    if (token.IsCancellationRequested) return;
-                    if (image.Thumbnail != null) return;
+                    StatusMessage = $"{Images.Count} 张图片已就绪";
+                    return;
+                }
 
-                    await _thumbnailSemaphore.WaitAsync(token);
-                    try
-                    {
-                        if (token.IsCancellationRequested) return;
-
-                        var thumbnail = await _imageService.LoadThumbnailAsync(image, Settings.ThumbnailSize, token);
-
-                        if (thumbnail != null && !token.IsCancellationRequested)
-                        {
-                            await Application.Current.Dispatcher.InvokeAsync(() =>
-                            {
-                                image.Thumbnail = thumbnail;
-                            }, DispatcherPriority.Background);
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        // 忽略单个缩略图加载失败，不影响其他缩略图
-                    }
-                    finally
-                    {
-                        _thumbnailSemaphore.Release();
-                    }
-                });
+                var nextIndex = new[] { -1 };
+                var workerCount = Math.Min(4, pendingImages.Count);
+                var tasks = Enumerable.Range(0, workerCount)
+                    .Select(_ => LoadThumbnailWorkerAsync(pendingImages, token, nextIndex));
 
                 await Task.WhenAll(tasks);
 
@@ -2697,6 +2731,48 @@ namespace ImageViewer.ViewModels
             catch (OperationCanceledException)
             {
                 // 加载被取消，正常情况
+            }
+        }
+
+        private async Task LoadThumbnailWorkerAsync(
+            IReadOnlyList<ImageInfo> pendingImages,
+            CancellationToken token,
+            int[] nextIndex)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var index = Interlocked.Increment(ref nextIndex[0]);
+                if (index >= pendingImages.Count)
+                {
+                    return;
+                }
+
+                var image = pendingImages[index];
+                if (image.Thumbnail != null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var thumbnail = await _imageService.LoadThumbnailAsync(image, Settings.ThumbnailSize, token);
+
+                    if (thumbnail != null && !token.IsCancellationRequested)
+                    {
+                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        {
+                            image.Thumbnail = thumbnail;
+                        }, DispatcherPriority.Background);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch
+                {
+                    // 忽略单个缩略图加载失败，不影响其他缩略图
+                }
             }
         }
 
@@ -2852,7 +2928,7 @@ namespace ImageViewer.ViewModels
                 // 漫画模式
                 if (IsMangaMode)
                 {
-                    _ = LoadMangaImagesAsync(loadToken);
+                    RequestMangaViewportImages(targetIndex);
                 }
 
                 // 预加载相邻图片
@@ -2949,16 +3025,9 @@ namespace ImageViewer.ViewModels
         {
             try
             {
-                IsBusyLoading = true;
                 StatusMessage = "正在加载漫画模式...";
-
-                // 取消之前的加载
-                _preloadCts?.Cancel();
-                _preloadCts = new CancellationTokenSource();
-
-                // 异步加载所有图片
-                await LoadMangaImagesAsync(_preloadCts.Token);
-
+                RequestMangaViewportImages(CurrentIndex);
+                await Task.CompletedTask;
                 StatusMessage = "漫画模式已就绪";
             }
             catch (OperationCanceledException)
@@ -2976,22 +3045,86 @@ namespace ImageViewer.ViewModels
         }
 
         /// <summary>
-        /// 加载漫画模式的图片
+        /// 请求加载漫画视口附近的图片，远离视口的 FullImage 会被释放回缩略图占位。
         /// </summary>
-        private async Task LoadMangaImagesAsync(CancellationToken cancellationToken)
+        public void RequestMangaViewportImages(int centerIndex)
         {
-            var decodeWidth = Math.Max(400, Settings.MangaDecodeWidth);
-
-            foreach (var image in Images)
+            if (!IsMangaMode || ShowWaterfallView || Images.Count == 0)
             {
+                return;
+            }
 
-                if (cancellationToken.IsCancellationRequested) break;
+            if (centerIndex < 0 || centerIndex >= Images.Count)
+            {
+                centerIndex = Math.Clamp(CurrentIndex, 0, Images.Count - 1);
+            }
+
+            _mangaViewportCts?.Cancel();
+            _mangaViewportCts?.Dispose();
+            _mangaViewportCts = new CancellationTokenSource();
+
+            var token = _mangaViewportCts.Token;
+            _ = LoadMangaImagesAroundIndexSafeAsync(centerIndex, MangaViewportFullImageRadius, token);
+        }
+
+        private async Task LoadMangaImagesAroundIndexSafeAsync(int centerIndex, int radius, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await LoadMangaImagesAroundIndexAsync(centerIndex, radius, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"漫画模式加载失败: {ex.Message}";
+            }
+        }
+
+        private async Task LoadMangaImagesAroundIndexAsync(int centerIndex, int radius, CancellationToken cancellationToken)
+        {
+            TrimMangaFullImages(centerIndex, radius);
+
+            var decodeWidth = Math.Max(400, Settings.MangaDecodeWidth);
+            var start = Math.Max(0, centerIndex - radius);
+            var end = Math.Min(Images.Count - 1, centerIndex + radius);
+            var indexes = Enumerable.Range(start, end - start + 1)
+                .OrderBy(index => Math.Abs(index - centerIndex))
+                .ThenBy(index => index);
+
+            foreach (var index in indexes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index < 0 || index >= Images.Count)
+                {
+                    continue;
+                }
+
+                var image = Images[index];
                 if (image.FullImage != null) continue;
-                // 异步加载所有图片
+
                 var full = await _imageService.LoadImageAsync(image, decodeWidth, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (full != null)
                 {
                     image.FullImage = full;
+                }
+            }
+
+            TrimMangaFullImages(centerIndex, radius);
+        }
+
+        private void TrimMangaFullImages(int centerIndex, int radius)
+        {
+            var start = Math.Max(0, centerIndex - radius);
+            var end = Math.Min(Images.Count - 1, centerIndex + radius);
+
+            for (var i = 0; i < Images.Count; i++)
+            {
+                if (i < start || i > end)
+                {
+                    Images[i].FullImage = null;
                 }
             }
         }
@@ -3394,10 +3527,12 @@ namespace ImageViewer.ViewModels
             _preloadCts?.Cancel();
             _preloadCts?.Dispose();
 
+            _mangaViewportCts?.Cancel();
+            _mangaViewportCts?.Dispose();
+
             // 取消并释放缩略图加载资源
             _thumbnailCts?.Cancel();
             _thumbnailCts?.Dispose();
-            _thumbnailSemaphore?.Dispose();
             // 停止定时器
             _slideshowTimer.Stop();
 

@@ -1,5 +1,6 @@
 ﻿using ImageViewer.Models;
 using ImageViewer.Views;
+using ImageViewer.Helpers;
 using ImageMagick;
 using System;
 using System.Collections.Concurrent;
@@ -133,9 +134,9 @@ namespace ImageViewer.Services
         // 每个压缩包的提取锁（避免重复解压）
         private readonly ConcurrentDictionary<string, object> _archiveExtractLocks = new(StringComparer.Ordinal);
 
-        // 实际数据存储（线程安全字典）
-        private readonly ConcurrentDictionary<string, BitmapSource> _thumbnailCache = new();
-        private readonly ConcurrentDictionary<string, BitmapSource> _imageCache = new();
+        // 图片缓存和缩略图缓存各自独立加锁，避免缓存字典与 LRU 链表状态不一致。
+        private readonly LruCache<string, BitmapSource> _thumbnailCache;
+        private readonly LruCache<string, BitmapSource> _imageCache;
 
         // 加载任务管理（用于取消进行中的加载）
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _loadingTasks = new();
@@ -146,19 +147,17 @@ namespace ImageViewer.Services
         // 缓存容量上限
         private readonly int _maxCacheSize = 20;      // 大图缓存
         private readonly int _maxThumbnailCacheSize = 100; // 缩略图缓存
+        private const long MaxImageCacheBytes = 512L * 1024 * 1024;
 
-        private readonly LinkedList<string> _imageLru = new();
-        private readonly Dictionary<string, LinkedListNode<string>> _imageLruIndex = new(StringComparer.Ordinal);
-
-
-        private readonly LinkedList<string> _thumbLru = new();
-        private readonly Dictionary<string, LinkedListNode<string>> _thumbLruIndex = new(StringComparer.Ordinal);
-
-        // 统一锁
-        private readonly object _cacheLock = new();
-        private readonly object _imageCacheLock = new();
-        private readonly object _thumbCacheLock = new();
-
+        public ImageService()
+        {
+            _imageCache = new LruCache<string, BitmapSource>(
+                _maxCacheSize,
+                StringComparer.Ordinal,
+                MaxImageCacheBytes,
+                EstimateBitmapBytes);
+            _thumbnailCache = new LruCache<string, BitmapSource>(_maxThumbnailCacheSize, StringComparer.Ordinal);
+        }
 
 
         /// <summary>
@@ -1297,7 +1296,7 @@ namespace ImageViewer.Services
                 Password = password
             };
 
-            return ArchiveFactory.Open(archivePath, options);
+            return ArchiveFactory.OpenArchive(archivePath, options);
         }
 
         private static IArchiveEntry FindSharpCompressEntry(IArchive archive, string entryPath)
@@ -1960,17 +1959,7 @@ namespace ImageViewer.Services
 
         private bool TryGetAndTouchThumbnail(string cacheKey, out BitmapSource? value)
         {
-            lock (_thumbCacheLock)
-            {
-                if (_thumbnailCache.TryGetValue(cacheKey, out value))
-                {
-                    TouchThumbnailCache_NoLock(cacheKey);
-                    return true;
-                }
-
-                value = null;
-                return false;
-            }
+            return _thumbnailCache.TryGetValue(cacheKey, out value);
         }
 
         // 异步加载缩略图
@@ -2062,15 +2051,7 @@ namespace ImageViewer.Services
    
         private bool TryGetAndTouch(string cacheKey, out BitmapSource? value)
         {
-            lock (_imageCacheLock)
-            {
-                if (_imageCache.TryGetValue(cacheKey, out value))
-                {
-                    TouchImageCache_NoLock(cacheKey);
-                    return true;
-                }
-                return false;
-            }
+            return _imageCache.TryGetValue(cacheKey, out value);
         }
 
 
@@ -2092,7 +2073,7 @@ namespace ImageViewer.Services
             }
 
             var cts = new CancellationTokenSource();
-            _loadingTasks.TryAdd(baseKey, cts);
+            var loadingTaskKey = RegisterLoadingTask(cacheKey, cts);
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cts.Token);
 
@@ -2160,9 +2141,13 @@ namespace ImageViewer.Services
             finally
             {
                 imageInfo.IsLoading = false;
-                if (_loadingTasks.TryRemove(baseKey, out var removedCts))
+                if (_loadingTasks.TryRemove(loadingTaskKey, out var removedCts))
                 {
                     removedCts.Dispose();
+                }
+                else
+                {
+                    cts.Dispose();
                 }
 
                 if (semaphoreAcquired)
@@ -2172,12 +2157,31 @@ namespace ImageViewer.Services
             }
         }
 
+        private string RegisterLoadingTask(string cacheKey, CancellationTokenSource cts)
+        {
+            if (_loadingTasks.TryAdd(cacheKey, cts))
+            {
+                return cacheKey;
+            }
+
+            var uniqueKey = $"{cacheKey}|load={Guid.NewGuid():N}";
+            _loadingTasks[uniqueKey] = cts;
+            return uniqueKey;
+        }
+
         public void CancelLoading(string filePath)
         {
-            if (_loadingTasks.TryRemove(filePath, out var cts))
+            var keys = _loadingTasks.Keys
+                .Where(key => IsLoadingTaskKeyForBaseKey(key, filePath))
+                .ToList();
+
+            foreach (var key in keys)
             {
-                cts.Cancel();
-                cts.Dispose();
+                if (_loadingTasks.TryRemove(key, out var cts))
+                {
+                    cts.Cancel();
+                    cts.Dispose();
+                }
             }
         }
 
@@ -2230,10 +2234,6 @@ namespace ImageViewer.Services
         {
             if (_thumbnailCache.TryGetValue(filePath, out var cached))
             {
-                lock (_cacheLock)
-                {
-                    TouchThumbnailCache_NoLock(filePath);
-                }
                 return cached;
             }
 
@@ -2272,129 +2272,48 @@ namespace ImageViewer.Services
         }
 
 
-        #region LRU缓存管理 - 图片缓存
-
-  
-        private void TouchImageCache_NoLock(string key)
-        {
-            if (_imageLruIndex.TryGetValue(key, out var node))
-            {
-                _imageLru.Remove(node);// 从当前位置移除
-                _imageLru.AddFirst(node); // 重新插入到头部
-            }
-        }
-
-
-
-  
-        private void EvictImageCacheIfNeeded_NoLock()
-        {
-            while (_imageLruIndex.Count > _maxCacheSize)
-            {
-                var node = _imageLru.Last;  // 获取链表尾部（
-                if (node == null) break;
-
-                var oldestKey = node.Value;
-
-
-                // 三个结构同步删除
-                _imageLru.RemoveLast();            // 1. 从链表移除
-                _imageLruIndex.Remove(oldestKey);  // 2. 从索引移除
-                _imageCache.TryRemove(oldestKey, out _); // 3. 从数据缓存移除
-            }
-        }
-
-
-
-
-
         /// <summary>
         /// 添加图片到缓存
         /// </summary>
         private void AddToCache(string key, BitmapSource image)
         {
-            lock (_cacheLock)
-            {
-                if (_imageCache.ContainsKey(key))
-                {
-                    _imageCache[key] = image;
-                    TouchImageCache_NoLock(key);
-                    return;
-                }
-
-                _imageCache[key] = image;
-                var node = new LinkedListNode<string>(key);
-                _imageLru.AddFirst(node);    // 插入链表头部
-                _imageLruIndex[key] = node;  // 建立索引映射
-
-                EvictImageCacheIfNeeded_NoLock(); // 检查是否需要驱逐
-            }
+            _imageCache.Set(key, image);
         }
-        #endregion
-
-        #region LRU缓存管理 - 缩略图缓存
-
-        private void TouchThumbnailCache_NoLock(string key)
-        {
-            if (_thumbLruIndex.TryGetValue(key, out var node))
-            {
-                _thumbLru.Remove(node);
-                _thumbLru.AddFirst(node);
-            }
-        }
-
-
-  
-        private void EvictThumbnailCacheIfNeeded_NoLock()
-        {
-            while (_thumbLruIndex.Count > _maxThumbnailCacheSize)
-            {
-                var node = _thumbLru.Last;
-                if (node == null) break;
-
-                var oldestKey = node.Value;
-
-                _thumbLru.RemoveLast();
-                _thumbLruIndex.Remove(oldestKey);
-                _thumbnailCache.TryRemove(oldestKey, out _);
-            }
-        }
-
 
         /// <summary>
         /// 添加图片到缓存
         /// </summary>
         private void AddThumbnailToCache(string key, BitmapSource thumbnail)
         {
-            lock (_cacheLock)
-            {
-                if (_thumbnailCache.TryGetValue(key, out _))  // 一次查询即可
-                {
-                    _thumbnailCache[key] = thumbnail;
-                    TouchThumbnailCache_NoLock(key);
-                    return;
-                }
-
-                _thumbnailCache[key] = thumbnail;
-
-                var node = new LinkedListNode<string>(key);
-                _thumbLru.AddFirst(node);
-                _thumbLruIndex[key] = node;
-
-                EvictThumbnailCacheIfNeeded_NoLock();
-            }
+            _thumbnailCache.Set(key, thumbnail);
         }
-        #endregion
+
+        private static long EstimateBitmapBytes(BitmapSource image)
+        {
+            var bitsPerPixel = image.Format.BitsPerPixel;
+            if (bitsPerPixel <= 0)
+            {
+                bitsPerPixel = 32;
+            }
+
+            var stride = ((long)image.PixelWidth * bitsPerPixel + 31) / 32 * 4;
+            return Math.Max(1, stride * image.PixelHeight);
+        }
 
 
         /// <summary>
         /// 从缓存键中提取基础键（移除尺寸标记）
         /// </summary>
-        private static string GetBaseCacheKey(string cacheKey)
+        private static string RemoveLoadingTaskSuffix(string cacheKey)
         {
-            var idx = cacheKey.IndexOf("|max=", StringComparison.Ordinal);
-            return idx >= 0 ? cacheKey[..idx] : cacheKey;
+            var loadingSuffixIndex = cacheKey.IndexOf("|load=", StringComparison.Ordinal);
+            return loadingSuffixIndex >= 0 ? cacheKey[..loadingSuffixIndex] : cacheKey;
+        }
 
+        private static bool IsLoadingTaskKeyForBaseKey(string loadingTaskKey, string baseKey)
+        {
+            var cacheKey = RemoveLoadingTaskSuffix(loadingTaskKey);
+            return TryGetImageCacheSuffix(cacheKey, baseKey, out _);
         }
 
 
@@ -2420,23 +2339,8 @@ namespace ImageViewer.Services
                 using var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write);
                 encoder.Save(stream);
 
-                // 清除该图片的缓存
-                lock (_cacheLock)
-                {
-                    _imageCache.TryRemove(filePath, out _);
-                    _thumbnailCache.TryRemove(filePath, out _);
-
-                    if (_imageLruIndex.TryGetValue(filePath, out var imgNode))
-                    {
-                        _imageLru.Remove(imgNode);
-                        _imageLruIndex.Remove(filePath);
-                    }
-                    if (_thumbLruIndex.TryGetValue(filePath, out var thumbNode))
-                    {
-                        _thumbLru.Remove(thumbNode);
-                        _thumbLruIndex.Remove(filePath);
-                    }
-                }
+                _imageCache.Remove(filePath);
+                _thumbnailCache.Remove(filePath);
             }
             catch (Exception ex)
             {
@@ -2478,38 +2382,13 @@ namespace ImageViewer.Services
                 return;
             }
 
-            lock (_cacheLock)
-            {
-                RenameThumbnailCacheKey_NoLock(oldBaseKey, newBaseKey);
-                RenameImageCacheKeys_NoLock(oldBaseKey, newBaseKey);
-            }
+            _thumbnailCache.Rename(oldBaseKey, newBaseKey);
+            RenameImageCacheKeys(oldBaseKey, newBaseKey);
         }
 
-        private void RenameThumbnailCacheKey_NoLock(string oldKey, string newKey)
+        private void RenameImageCacheKeys(string oldBaseKey, string newBaseKey)
         {
-            if (_thumbnailCache.TryRemove(oldKey, out var thumbnail))
-            {
-                _thumbnailCache[newKey] = thumbnail;
-            }
-
-            if (_thumbLruIndex.TryGetValue(oldKey, out var node))
-            {
-                _thumbLruIndex.Remove(oldKey);
-
-                if (_thumbLruIndex.TryGetValue(newKey, out var existing))
-                {
-                    _thumbLru.Remove(existing);
-                    _thumbLruIndex.Remove(newKey);
-                }
-
-                node.Value = newKey;
-                _thumbLruIndex[newKey] = node;
-            }
-        }
-
-        private void RenameImageCacheKeys_NoLock(string oldBaseKey, string newBaseKey)
-        {
-            var keys = _imageCache.Keys
+            var keys = _imageCache.KeysSnapshot()
                 .Where(key => TryGetImageCacheSuffix(key, oldBaseKey, out _))
                 .ToList();
 
@@ -2521,29 +2400,7 @@ namespace ImageViewer.Services
                 }
 
                 var newKey = newBaseKey + suffix;
-                RenameImageCacheKey_NoLock(key, newKey);
-            }
-        }
-
-        private void RenameImageCacheKey_NoLock(string oldKey, string newKey)
-        {
-            if (_imageCache.TryRemove(oldKey, out var image))
-            {
-                _imageCache[newKey] = image;
-            }
-
-            if (_imageLruIndex.TryGetValue(oldKey, out var node))
-            {
-                _imageLruIndex.Remove(oldKey);
-
-                if (_imageLruIndex.TryGetValue(newKey, out var existing))
-                {
-                    _imageLru.Remove(existing);
-                    _imageLruIndex.Remove(newKey);
-                }
-
-                node.Value = newKey;
-                _imageLruIndex[newKey] = node;
+                _imageCache.Rename(key, newKey);
             }
         }
 
@@ -2585,16 +2442,8 @@ namespace ImageViewer.Services
 
         public void ClearCache()
         {
-            lock (_cacheLock)
-            {
-                _imageCache.Clear();
-                _thumbnailCache.Clear();
-
-                _thumbLru.Clear();
-                _thumbLruIndex.Clear();
-                _imageLru.Clear();
-                _imageLruIndex.Clear();
-            }
+            _imageCache.Clear();
+            _thumbnailCache.Clear();
 
             _archiveBackendCache.Clear();
             _archivePasswordCache.Clear();
