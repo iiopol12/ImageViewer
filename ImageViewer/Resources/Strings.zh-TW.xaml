@@ -1,0 +1,467 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:s="clr-namespace:System;assembly=mscorlib">
+
+<s:String x:Key="App_Title">漫遊</s:String>
+
+<s:String x:Key="Settings_WindowTitle">設定</s:String>
+
+<s:String x:Key="Nav_Settings">設定</s:String>
+    <s:String x:Key="Nav_Favorites">收藏</s:String>
+    <s:String x:Key="Nav_Associations">關聯</s:String>
+
+<s:String x:Key="Page_GeneralSettings">一般設定</s:String>
+    <s:String x:Key="Page_Favorites">收藏</s:String>
+    <s:String x:Key="Page_Associations">關聯設定</s:String>
+
+<s:String x:Key="Settings_NavTitle">漫遊 設定</s:String>
+    <s:String x:Key="Settings_SearchPlaceholder">搜尋設定</s:String>
+    <s:String x:Key="Settings_VersionLabel" xml:space="preserve">版本 </s:String>
+    <s:String x:Key="Nav_General">一般</s:String>
+    <s:String x:Key="Nav_Display">顯示</s:String>
+    <s:String x:Key="Nav_Browse">瀏覽與捲動</s:String>
+    <s:String x:Key="Nav_Manga">漫畫模式</s:String>
+    <s:String x:Key="Nav_Slideshow">幻燈片</s:String>
+    <s:String x:Key="Nav_Performance">效能與壓縮檔</s:String>
+    <s:String x:Key="Nav_Filter">篩選</s:String>
+    <s:String x:Key="Nav_Share">分享（LocalSend）</s:String>
+    <s:String x:Key="Nav_About">關於與更新</s:String>
+    <s:String x:Key="Nav_FavoriteFolders">收藏資料夾</s:String>
+    <s:String x:Key="Nav_FileAssociations">檔案關聯</s:String>
+    <s:String x:Key="Segment_Single">單頁</s:String>
+    <s:String x:Key="Segment_Double">雙頁</s:String>
+    <s:String x:Key="Segment_Manga">漫畫</s:String>
+    <s:String x:Key="Settings_ThemeDesc">介面配色，選了立即套用</s:String>
+    <s:String x:Key="Settings_LanguageDesc">重新開啟視窗後完整套用</s:String>
+    <s:String x:Key="Settings_DefaultViewModeDesc">開啟新的資料夾時使用，之後可按 M 切換</s:String>
+    <s:String x:Key="Settings_MapProviderDesc">資訊面板「檢視地圖」開啟的網站</s:String>
+    <s:String x:Key="Settings_GroupWindow">視窗</s:String>
+    <s:String x:Key="Settings_RememberReadingDesc">重新開啟資料夾時回到上次看的那一張</s:String>
+    <s:String x:Key="Settings_FreezeDuringResizeTitle">拖曳視窗邊框時凍結畫面</s:String>
+    <s:String x:Key="Settings_FreezeDuringResizeDesc">減少調整大小時的抖動</s:String>
+    <s:String x:Key="Settings_ShowStatusBarTitle">顯示狀態列</s:String>
+    <s:String x:Key="Settings_ShowStatusBarDesc">視窗底部的資訊、縮放和張數</s:String>
+    <s:String x:Key="Settings_SharpenScopeDesc">「僅放大時」：畫面比原圖大才銳化</s:String>
+    <s:String x:Key="Settings_SharpenPreviewOriginal">原圖</s:String>
+    <s:String x:Key="Settings_SharpenPreviewSharpened">銳化</s:String>
+    <s:String x:Key="Settings_SharpenPreviewHint">拖曳分隔線比較銳化前後；右下角切換放大倍率</s:String>
+    <s:String x:Key="Settings_GroupLayout">版面</s:String>
+    <s:String x:Key="Settings_ThumbnailBarDesc">漫畫模式固定在側邊</s:String>
+    <s:String x:Key="Settings_ScrollWheelDesc">單頁、雙頁模式下滾輪要縮放還是換頁</s:String>
+    <s:String x:Key="Settings_SmoothScrollDesc">捲動（漫畫、瀑布流）與縮放（單頁、雙頁、漫畫）加上動畫</s:String>
+    <s:String x:Key="Settings_GroupSubfolders">子資料夾</s:String>
+    <s:String x:Key="Settings_GroupSizeFilter">圖片尺寸</s:String>
+    <s:String x:Key="Settings_GroupFileSizeFilter">檔案大小</s:String>
+    <s:String x:Key="Settings_LocalSendPathDesc">選擇 LocalSend.exe，分享按鈕會用它傳送圖片</s:String>
+    <s:String x:Key="Settings_AboutVersion">目前版本</s:String>
+    <s:String x:Key="Settings_AboutWebsite">交流與更新</s:String>
+    <s:String x:Key="Settings_AboutWebsiteDesc">前往 網址查看版本更新與交流反饋問題</s:String>
+    <s:String x:Key="Favorites_PageHint">主畫面按 Ctrl+Tab 在收藏資料夾之間切換</s:String>
+    <s:String x:Key="Favorites_SelectMultiple">選取多個</s:String>
+    <s:String x:Key="Favorites_ImageCountSuffix" xml:space="preserve"> 張</s:String>
+    <s:String x:Key="Favorites_FolderNotFound">找不到資料夾</s:String>
+    <s:String x:Key="Favorites_Images">圖片</s:String>
+
+<s:String x:Key="Settings_HeaderSubtitle">自訂瀏覽模式、主題和顯示選項</s:String>
+
+<s:String x:Key="Settings_DefaultViewMode">預設瀏覽模式</s:String>
+    <s:String x:Key="ViewMode_Single">單圖模式</s:String>
+    <s:String x:Key="ViewMode_Manga">漫畫模式</s:String>
+    <s:String x:Key="ViewMode_DoublePage">雙頁模式</s:String>
+
+    <s:String x:Key="Settings_Theme">主題</s:String>
+    <s:String x:Key="Theme_Dark">深色</s:String>
+    <s:String x:Key="Theme_Light">淺色</s:String>
+    <s:String x:Key="Theme_SoftPink">柔和粉紅</s:String>
+    <s:String x:Key="Theme_HotRed">辣紅色</s:String>
+    <s:String x:Key="Theme_Ocean">海洋藍</s:String>
+    <s:String x:Key="Theme_Forest">森林綠</s:String>
+
+    <s:String x:Key="Settings_Language">語言</s:String>
+    <s:String x:Key="Language_Chinese">簡體中文</s:String>
+    <s:String x:Key="Language_ChineseTraditional">繁體中文</s:String>
+    <s:String x:Key="Language_English">English</s:String>
+
+    <s:String x:Key="Settings_ScrollWheel">滾輪行為</s:String>
+    <s:String x:Key="ScrollWheel_Zoom">縮放</s:String>
+    <s:String x:Key="ScrollWheel_Navigate">翻頁</s:String>
+    <s:String x:Key="Settings_SmoothScroll">平滑捲動與縮放</s:String>
+    <s:String x:Key="SmoothScroll_Linear">線性</s:String>
+    <s:String x:Key="SmoothScroll_Ease">緩動</s:String>
+    <s:String x:Key="Settings_SmoothScrollSpeed">速度（毫秒，越小越快）</s:String>
+    <s:String x:Key="Settings_SharpenTitle">顯示銳化</s:String>
+    <s:String x:Key="Settings_SharpenEnabled">開啟銳化（主畫面按 E 切換）</s:String>
+    <s:String x:Key="Settings_SharpenStrength">強度</s:String>
+    <s:String x:Key="Settings_SharpenScope">套用範圍</s:String>
+    <s:String x:Key="SharpenScope_OnlyWhenZoomedIn">僅放大時</s:String>
+    <s:String x:Key="SharpenScope_Always">一律</s:String>
+    <s:String x:Key="Settings_SharpenHint">隻影響畫面，不改動原圖；單頁、雙頁模式生效，主畫面按 E 開關</s:String>
+    <s:String x:Key="Settings_SharpenUnavailable">顯示卡不支援銳化著色器，無法使用。</s:String>
+
+    <s:String x:Key="Settings_MapProvider">地圖提供商</s:String>
+    <s:String x:Key="MapProvider_Amap">高德</s:String>
+    <s:String x:Key="MapProvider_Google">谷歌地圖</s:String>
+
+    <s:String x:Key="Settings_SingleBarLayout">單圖縮圖欄位置</s:String>
+    <s:String x:Key="Settings_DoubleBarLayout">雙頁縮圖欄位置</s:String>
+    <s:String x:Key="SingleDoubleBarLayout_Bottom">底部（橫向）</s:String>
+    <s:String x:Key="SingleDoubleBarLayout_Side">側邊（縱向）</s:String>
+
+    <s:String x:Key="Settings_MangaGap">漫畫模式間隔(px)</s:String>
+    <s:String x:Key="Settings_MangaPageWidth">漫畫頁寬（視窗寬度的百分比）</s:String>
+    <s:String x:Key="Settings_MangaPageWidthFit">適合寬度</s:String>
+    <s:String x:Key="Settings_MangaSmoothHintPrefix">捲動與縮放動畫依</s:String>
+    <s:String x:Key="Settings_MangaSmoothHintLink">「瀏覽與捲動 → 平滑捲動與縮放」</s:String>
+    <s:String x:Key="Settings_MangaKeyboardScrollStep">漫畫模式方向鍵捲動步長(px)</s:String>
+    <s:String x:Key="Settings_MangaAutoScrollSpeed">漫畫自動捲動速度(px/s)</s:String>
+
+<s:String x:Key="Settings_SlideshowTitle">幻燈片設定</s:String>
+    <s:String x:Key="Settings_SlideshowInterval">切換間隔(秒)</s:String>
+    <s:String x:Key="Settings_SlideshowShuffle">隨機播放</s:String>
+    <s:String x:Key="Settings_ShuffleEnabled">啟用隨機（單圖模式）</s:String>
+
+<s:String x:Key="Settings_PerformanceTitle">效能設定</s:String>
+    <s:String x:Key="Settings_PreloadCount">預載入數量</s:String>
+    <s:String x:Key="Settings_ThumbnailSize">縮圖大小</s:String>
+    <s:String x:Key="Settings_MangaDecodeWidth">漫畫解碼寬度(px)</s:String>
+    <s:String x:Key="Settings_ArchiveStrategy">壓縮檔讀取</s:String>
+    <s:String x:Key="Archive_Stream">記憶體流（預設）</s:String>
+    <s:String x:Key="Archive_TempExtract">解壓到臨時目錄</s:String>
+
+<s:String x:Key="Settings_FilterTitle">篩選設定</s:String>
+    <s:String x:Key="Settings_FilterHint">0 表示不限制，快捷鍵 Ctrl+Shift+F 啟用/關閉篩選</s:String>
+    <s:String x:Key="Settings_EnableFilters">啟用篩選（僅對資料夾生效）</s:String>
+    <s:String x:Key="Settings_SizeFilter">啟用尺寸篩選</s:String>
+    <s:String x:Key="Settings_MinWidth">最小寬度</s:String>
+    <s:String x:Key="Settings_MinHeight">最小高度</s:String>
+    <s:String x:Key="Settings_MaxWidth">最大寬度</s:String>
+    <s:String x:Key="Settings_MaxHeight">最大高度</s:String>
+    <s:String x:Key="Settings_FileSizeFilter">啟用檔案大小篩選</s:String>
+    <s:String x:Key="Settings_MinFileSize">最小大小(KB)</s:String>
+    <s:String x:Key="Settings_MaxFileSize">最大大小(MB)</s:String>
+
+<s:String x:Key="Settings_BehaviorTitle">行為設定</s:String>
+    <s:String x:Key="Settings_RememberPosition">記住視窗位置和大小</s:String>
+    <s:String x:Key="Settings_RememberReading">記住上次閱讀位置</s:String>
+    <s:String x:Key="Settings_FreezeDuringResize">拖動縮放時凍結介面（減少抖動）</s:String>
+    <s:String x:Key="Settings_ShowStatusBar">顯示底邊欄（狀態列）</s:String>
+    <s:String x:Key="Settings_ScanSubfolders">啟用穿透子資料夾（包含子目錄圖片）</s:String>
+    <s:String x:Key="Settings_ScanDepth">穿透層數</s:String>
+    <s:String x:Key="ScanDepth_Current">0（僅目前）</s:String>
+    <s:String x:Key="ScanDepth_Infinite">無限</s:String>
+
+<s:String x:Key="Settings_LocalSendTitle">LocalSend 分享設定</s:String>
+    <s:String x:Key="Settings_LocalSendPath">執行檔路徑</s:String>
+    <s:String x:Key="Button_Browse">瀏覽...</s:String>
+
+<s:String x:Key="Settings_AboutTitle">版本更新和交流</s:String>
+    <s:String x:Key="Settings_CurrentVersion">目前版本：</s:String>
+    <s:String x:Key="Settings_Website">交流地址：</s:String>
+    <s:String x:Key="Button_OpenWebsite">開啟網址</s:String>
+
+<s:String x:Key="Button_Cancel">取消</s:String>
+    <s:String x:Key="Button_Save">儲存</s:String>
+    <s:String x:Key="Button_OpenImage">開啟圖片</s:String>
+    <s:String x:Key="Button_OpenFolder">開啟資料夾</s:String>
+    <s:String x:Key="Button_Print">列印</s:String>
+    <s:String x:Key="Button_Confirm">確定</s:String>
+
+<s:String x:Key="Favorites_FoldersTitle">收藏資料夾</s:String>
+    <s:String x:Key="Favorites_FoldersHint">在卡片內展開檢視收藏圖片，Ctrl+Tab 快速切換</s:String>
+    <s:String x:Key="Favorites_Folders">資料夾</s:String>
+    <s:String x:Key="Favorites_Sort">排序</s:String>
+    <s:String x:Key="Favorites_SortByTime">按新增時間</s:String>
+    <s:String x:Key="Favorites_SortByName">按名稱</s:String>
+    <s:String x:Key="Button_AddFolder">新增資料夾</s:String>
+    <s:String x:Key="Button_AddCurrentFolder">收藏目前資料夾</s:String>
+    <s:String x:Key="Favorites_BatchRemove">批次移除</s:String>
+    <s:String x:Key="Button_RemoveSelected">移除選中</s:String>
+    <s:String x:Key="Button_Clear">清空</s:String>
+    <s:String x:Key="Favorites_NoFolders">暫無收藏資料夾</s:String>
+    <s:String x:Key="Favorites_NoFoldersHint">點選"新增資料夾"或"收藏目前目錄"開始整理</s:String>
+    <s:String x:Key="Favorites_NoImages">該資料夾暫無收藏圖片</s:String>
+    <s:String x:Key="Favorites_FavoriteCount">收藏</s:String>
+    <s:String x:Key="Favorites_ItemCountPrefix">共</s:String>
+    <s:String x:Key="Favorites_ItemCountSuffix">項</s:String>
+    <s:String x:Key="Favorites_InvalidPath">路徑無效</s:String>
+    <s:String x:Key="Button_Open">開啟</s:String>
+    <s:String x:Key="Button_Locate">定位</s:String>
+    <s:String x:Key="Button_Remove">移除</s:String>
+    <s:String x:Key="Button_Unfavorite">取消收藏</s:String>
+    <s:String x:Key="Button_Expand">展開</s:String>
+    <s:String x:Key="Button_Collapse">收起</s:String>
+    <s:String x:Key="Button_ExpandCollapseNote">展開/收起收藏圖片</s:String>
+    <s:String x:Key="Status_Loading">載入中...</s:String>
+    <s:String x:Key="Status_NoPreview">無預覽</s:String>
+    <s:String x:Key="Status_FileNotExists">檔案不存在</s:String>
+    <s:String x:Key="Status_NoImages">沒有圖片</s:String>
+    <s:String x:Key="Button_Back">返回</s:String>
+    <s:String x:Key="Favorites_NoImagesInFolder">該資料夾暫無收藏圖片</s:String>
+    
+    <s:String x:Key="Associations_Title">關聯設定</s:String>
+    <s:String x:Key="Associations_Subtitle">選擇要關聯的圖片格式，系統將預設用 ImageViewer 開啟</s:String>
+    <s:String x:Key="Associations_Normal">普通</s:String>
+
+    <s:String x:Key="Associations_NoteTitle">說明</s:String>
+    <s:String x:Key="Associations_Note1">PDF、RAR/CBR、ZIP/CBZ 壓縮檔可在應用程式中開啟，但無法設定系統檔案關聯。</s:String>
+    <s:String x:Key="Associations_Note2">RAW 格式優先使用系統 WIC 解碼（建議從微軟商店安裝 Raw Image Extension）；若系統不支援則自動回退到 Magick.NET。</s:String>
+    <s:String x:Key="Associations_FormatSelect">格式選擇</s:String>
+    <s:String x:Key="Associations_TotalPrefix">總計</s:String>
+    <x:Static x:Key="Associations_TotalSuffix" Member="s:String.Empty"/>
+    <s:String x:Key="Button_SelectAll">全選</s:String>
+    <s:String x:Key="Button_DeselectAll">取消全選</s:String>
+    <s:String x:Key="Associations_NormalFormats">普通格式</s:String>
+    <s:String x:Key="Associations_RawFormats">RAW 格式</s:String>
+    <s:String x:Key="Button_ApplyAssociations">關聯所選格式</s:String>
+
+<s:String x:Key="Msg_SelectFormat">請至少選擇一種格式。</s:String>
+    <s:String x:Key="Msg_Hint">提示</s:String>
+    <s:String x:Key="Msg_Complete">完成</s:String>
+    <s:String x:Key="Msg_AssociationSuccess">已寫入登入檔,將以下格式預設開啟方式指向 ImageViewer:{0}。
+如果檔案總管未立即生效,可重新開啟檔案總管或重啟系統。</s:String>
+    <s:String x:Key="Msg_AssociationFailed">部分登入檔項未能寫入:{0}
+可嘗試以管理員身份執行或手動在預設應用中設定。</s:String>
+    <s:String x:Key="Msg_LanguageChanged">語言設定已更改，部分介面需要重新開啟設定視窗後生效。</s:String>
+    <s:String x:Key="Msg_ConfirmClearFolders">確定要清空所有收藏資料夾嗎？</s:String>
+    <s:String x:Key="Msg_Confirm">確認</s:String>
+    <s:String x:Key="Error_CannotDeterminePath">無法確定程式路徑</s:String>
+    <s:String x:Key="Error_CannotGetMainWindow">無法取得主視窗。</s:String>
+    <s:String x:Key="Error_CannotGetMainWindowData">無法取得主視窗資料。</s:String>
+    <s:String x:Key="Dialog_SelectFavoriteFolder">選擇要收藏的資料夾</s:String>
+    <s:String x:Key="Error_FolderAlreadyInFavorites">該資料夾已在收藏中。</s:String>
+    <s:String x:Key="Error_PathNotExist">路徑不存在。</s:String>
+    <s:String x:Key="Error_NoCurrentPathToFavorite">目前沒有可收藏的路徑。</s:String>
+    <s:String x:Key="Error_FileNotExistOrCannotOpen">檔案不存在或無法開啟。</s:String>
+    <s:String x:Key="Dialog_SelectLocalSendExecutable">選擇 LocalSend 執行檔</s:String>
+    <s:String x:Key="Filter_LocalSendExecutable">LocalSend 執行檔|LocalSend.exe;localsend.exe;localsend_app.exe|執行檔|.exe|所有檔案|.*</s:String>
+    <s:String x:Key="Error_WebsiteUrlNotSet">請先設定網站地址。</s:String>
+    <s:String x:Key="Error_OpenWebsiteFailed">開啟網站失敗：{0}</s:String>
+
+<s:String x:Key="ToolTip_OpenFile">開啟檔案 (Ctrl+O)</s:String>
+    <s:String x:Key="ToolTip_OpenFolder">開啟資料夾 (Ctrl+F)</s:String>
+    <s:String x:Key="ToolTip_ZoomOut">縮小 (-)</s:String>
+    <s:String x:Key="ToolTip_ZoomIn">放大 (+)</s:String>
+    <s:String x:Key="ToolTip_SwitchToOriginalSize">切換到原始尺寸 (Ctrl+0)</s:String>
+    <s:String x:Key="ToolTip_SwitchToFitWindow">切換到適應視窗 (Ctrl+0)</s:String>
+    <s:String x:Key="ToolTip_SingleMode">單圖模式</s:String>
+    <s:String x:Key="ToolTip_MangaMode">漫畫模式</s:String>
+    <s:String x:Key="ToolTip_MangaAutoScroll">漫畫自動捲動 (Ctrl+Space / Ctrl+S)</s:String>
+    <s:String x:Key="ToolTip_DoublePageMode">雙頁模式</s:String>
+    <s:String x:Key="ToolTip_Rotate90">旋轉90°</s:String>
+    <s:String x:Key="ToolTip_Bookmark">收藏 (B)</s:String>
+    <s:String x:Key="ToolTip_ShareCurrentImage">通過 LocalSend 分享目前圖片</s:String>
+    <s:String x:Key="ToolTip_Print">列印 (Ctrl+P)</s:String>
+    <s:String x:Key="ToolTip_SlideShow">幻燈片 (S)</s:String>
+    <s:String x:Key="ToolTip_FullScreen">全螢幕 (F11)</s:String>
+    <s:String x:Key="ToolTip_ToggleSidebar">切換縮圖欄</s:String>
+    <s:String x:Key="ToolTip_ToggleWaterfallView">切換瀑布流檢視</s:String>
+    <s:String x:Key="ToolTip_More">更多</s:String>
+    <s:String x:Key="WindowButton_Minimize">最小化</s:String>
+    <s:String x:Key="WindowButton_Maximize">最大化</s:String>
+    <s:String x:Key="WindowButton_Restore">還原</s:String>
+    <s:String x:Key="WindowButton_Close">關閉</s:String>
+    <s:String x:Key="ToolTip_BookmarkCurrentFolder">收藏/取消收藏目前路徑</s:String>
+    <s:String x:Key="ToolTip_ViewImageInfo">檢檢視片資訊</s:String>
+    <s:String x:Key="ToolTip_BookmarkCurrentImage">收藏目前圖片（僅單圖模式）</s:String>
+    <s:String x:Key="ToolTip_CloseInfoPanel">關閉資訊面板</s:String>
+    <s:String x:Key="ToolTip_OpenWebsite">在預設瀏覽器中開啟網站</s:String>
+
+<s:String x:Key="EmptyState_DragDropHint">將圖片或資料夾拖曳至此</s:String>
+        <s:String x:Key="EmptyState_ClickToolbarHint">或點選工具列開啟檔案或資料夾</s:String>
+        <s:String x:Key="EmptyState_ShortcutGuide">快捷鍵指南</s:String>
+    <s:String x:Key="MainWindow_DragDropHint">拖曳圖片或資料夾到這裡</s:String>
+    <s:String x:Key="MainWindow_ClickToolbarHint">也可以拖入 ZIP、RAR、CBZ、CBR 壓縮檔或 PDF</s:String>
+    
+    <s:String x:Key="InfoSection_File">檔案</s:String>
+    <s:String x:Key="InfoSection_Shooting">拍攝資訊</s:String>
+    <s:String x:Key="InfoLabel_Dimensions">解析度</s:String>
+    <s:String x:Key="InfoLabel_Size">大小</s:String>
+    <s:String x:Key="InfoLabel_Modified">修改時間</s:String>
+    <s:String x:Key="InfoLabel_Path">位置</s:String>
+    <s:String x:Key="InfoLabel_Camera">相機</s:String>
+    <s:String x:Key="InfoLabel_DateTaken">拍攝時間</s:String>
+    <s:String x:Key="InfoLabel_Aperture">光圈</s:String>
+    <s:String x:Key="InfoLabel_Shutter">快門</s:String>
+    <s:String x:Key="InfoLabel_FocalLength">焦距</s:String>
+    <s:String x:Key="ToolTip_RenameFile">重新命名 (F2)</s:String>
+    <s:String x:Key="MainWindow_AllShortcuts">全部快捷鍵</s:String>
+    <s:String x:Key="MainWindow_CommonShortcuts">常用快捷鍵</s:String>
+    <s:String x:Key="MainWindow_ShortcutGuide">快捷鍵指南</s:String>
+
+<s:String x:Key="ShortcutGuide_FileOperations">檔案操作</s:String>
+    <s:String x:Key="ShortcutGuide_ImageNavigation">圖片導航</s:String>
+    <s:String x:Key="ShortcutGuide_ViewControl">檢視控制</s:String>
+    <s:String x:Key="ShortcutGuide_MangaMode">漫畫模式</s:String>
+    <s:String x:Key="ShortcutGuide_FunctionOperations">功能操作</s:String>
+
+<s:String x:Key="Shortcut_OpenFileFolder">開啟檔案/資料夾</s:String>
+    <s:String x:Key="Shortcut_FavoriteFolderSwitch">收藏資料夾切換</s:String>
+    <s:String x:Key="Shortcut_OpenFavoritesPage">開啟收藏頁面</s:String>
+    <s:String x:Key="Shortcut_PreviousNextImage">上一張/下一張</s:String>
+    <s:String x:Key="Shortcut_NextImage">下一張</s:String>
+    <s:String x:Key="Shortcut_FirstLastImage">首張/末張</s:String>
+    <s:String x:Key="Shortcut_ToggleFullScreen">全螢幕切換</s:String>
+    <s:String x:Key="Shortcut_ExitFullScreenClose">退出全螢幕/關閉</s:String>
+    <s:String x:Key="Shortcut_ZoomInOut">放大/縮小</s:String>
+    <s:String x:Key="Shortcut_FitActualToggle">適應/原始尺寸切換</s:String>
+    <s:String x:Key="Shortcut_MangaAutoScroll">切換漫畫自動捲動</s:String>
+    <s:String x:Key="Shortcut_MangaArrowScroll">按設定步長捲動</s:String>
+    <s:String x:Key="Shortcut_MangaMiddleAutoScroll">網頁式中鍵自動捲動</s:String>
+    <s:String x:Key="Shortcut_SwitchViewMode">切換瀏覽模式</s:String>
+    <s:String x:Key="Shortcut_StartStopSlideshow">開始/停止幻燈片</s:String>
+    <s:String x:Key="Shortcut_ToggleBookmark">收藏/取消收藏</s:String>
+    <s:String x:Key="Shortcut_ToggleInfoPanel">切換資訊面板</s:String>
+    <s:String x:Key="Shortcut_RenameFileName">開啟資訊面板並重新命名</s:String>
+    <s:String x:Key="Shortcut_CopyToClipboard">複製到剪貼簿</s:String>
+    <s:String x:Key="Shortcut_DeleteImage">刪除目前圖片</s:String>
+    <s:String x:Key="Shortcut_ToggleFilter">啟用/關閉篩選</s:String>
+    <s:String x:Key="Shortcut_OpenSettings">開啟設定</s:String>
+    <s:String x:Key="Shortcut_Print">列印</s:String>
+    <s:String x:Key="Shortcut_ToggleSharpen">開啟/關閉銳化</s:String>
+
+<s:String x:Key="BatchAction_Title">批次操作</s:String>
+    <s:String x:Key="BatchAction_SelectedCountPrefix">已選 </s:String>
+    <s:String x:Key="BatchAction_SelectedCountSuffix"> 張</s:String>
+    <s:String x:Key="BatchAction_Rotate90">旋轉90°</s:String>
+    <s:String x:Key="BatchAction_Bookmark">收藏/取消收藏</s:String>
+    <s:String x:Key="BatchAction_Share">分享</s:String>
+    <s:String x:Key="BatchAction_Delete">刪除</s:String>
+    <s:String x:Key="BatchAction_Print">列印</s:String>
+    <s:String x:Key="BatchAction_Rename">批次重新命名</s:String>
+    <s:String x:Key="BatchAction_Zip">批次壓縮</s:String>
+    <s:String x:Key="BatchPrint_Title">批次列印</s:String>
+    <s:String x:Key="BatchPrint_CountPrefix">已選 </s:String>
+    <s:String x:Key="BatchPrint_CountSuffix"> 張</s:String>
+    <s:String x:Key="BatchPrint_SelectAll">全選</s:String>
+    <s:String x:Key="BatchPrint_ClearAll">全不選</s:String>
+    <s:String x:Key="BatchPrint_MoveUp">上移</s:String>
+    <s:String x:Key="BatchPrint_MoveDown">下移</s:String>
+    <s:String x:Key="BatchPrint_EmptySelection">請至少選擇一張圖片</s:String>
+    <s:String x:Key="BatchRename_Title">批次重新命名</s:String>
+    <s:String x:Key="BatchRename_CountPrefix">將重新命名 </s:String>
+    <s:String x:Key="BatchRename_CountSuffix"> 張圖片</s:String>
+    <s:String x:Key="BatchRename_PrefixLabel">字首</s:String>
+    <s:String x:Key="BatchRename_StartNumberLabel">起始序號</s:String>
+    <s:String x:Key="BatchRename_NumberDigitsLabel">序號位數</s:String>
+    <s:String x:Key="BatchRename_PreviewLabel">示例</s:String>
+    <s:String x:Key="BatchRename_Note">保留原副檔名</s:String>
+    <s:String x:Key="BatchRename_Error_InvalidStartNumber">請輸入有效的起始序號</s:String>
+    <s:String x:Key="BatchRename_Error_InvalidDigits">請輸入有效的序號位數</s:String>
+    <s:String x:Key="BatchRename_Error_InvalidPrefix">字首包含非法字元</s:String>
+    <s:String x:Key="BatchZip_SaveTitle">儲存壓縮檔</s:String>
+    <s:String x:Key="BatchZip_SaveFilter">Zip 檔案 (*.zip)|*.zip</s:String>
+
+<s:String x:Key="InfoPanel_Dimensions">解析度：</s:String>
+    <s:String x:Key="InfoPanel_BitDepth">位深：</s:String>
+    <s:String x:Key="InfoPanel_BitDepthSuffix">bpp</s:String>
+    <s:String x:Key="InfoPanel_FileSize">大小：</s:String>
+    <s:String x:Key="InfoPanel_DateModified">修改：</s:String>
+    <s:String x:Key="InfoPanel_DateTaken">拍攝時間：</s:String>
+    <s:String x:Key="InfoPanel_CameraModel">相機型號：</s:String>
+    <s:String x:Key="InfoPanel_Aperture">光圈：</s:String>
+    <s:String x:Key="InfoPanel_ShutterSpeed">快門速度：</s:String>
+    <s:String x:Key="InfoPanel_ISO">ISO：</s:String>
+    <s:String x:Key="InfoPanel_FocalLength">焦距：</s:String>
+    <s:String x:Key="InfoPanel_GPS">GPS：</s:String>
+    <s:String x:Key="InfoPanel_OpenMap">檢視地圖</s:String>
+
+<s:String x:Key="Sidebar_Title">圖片列表</s:String>
+    <s:String x:Key="Sidebar_Locate">回到目前這張</s:String>
+    <s:String x:Key="Sidebar_ModeLarge">大圖</s:String>
+    <s:String x:Key="Sidebar_ModeList">清單</s:String>
+    <s:String x:Key="Sidebar_ResizeTip">拖曳調整寬度，雙擊回到預設</s:String>
+    <s:String x:Key="Sidebar_CannotRead">無法讀取</s:String>
+    <s:String x:Key="Sidebar_ReadingProgress">閱讀進度</s:String>
+
+<s:String x:Key="FolderSwitch_Title">切換收藏資料夾</s:String>
+    <s:String x:Key="FolderSwitch_Instructions">←/→或Tab選擇，Enter/鬆開Ctrl進入，Esc/Q取消</s:String>
+
+<s:String x:Key="PrintWindow_Title">列印圖片</s:String>
+    <s:String x:Key="PrintWindow_Preview">列印預覽</s:String>
+    <s:String x:Key="PrintWindow_Printer">印表機</s:String>
+    <s:String x:Key="PrintWindow_PaperSize">紙張大小</s:String>
+    <s:String x:Key="PrintWindow_PaperPhoto4x6">4×6 照片 (102 × 152 mm)</s:String>
+    <s:String x:Key="PrintWindow_PaperPhoto5x7">5×7 照片 (127 × 178 mm)</s:String>
+    <s:String x:Key="PrintWindow_Orientation">方向</s:String>
+    <s:String x:Key="PrintWindow_OrientationPortrait">縱向</s:String>
+    <s:String x:Key="PrintWindow_OrientationLandscape">橫向</s:String>
+    <s:String x:Key="PrintWindow_ScaleMode">圖片適應方式</s:String>
+    <s:String x:Key="PrintWindow_ScaleModeFit">適應紙張（保持比例）</s:String>
+    <s:String x:Key="PrintWindow_ScaleModeFill">填充紙張（可能裁剪）</s:String>
+    <s:String x:Key="PrintWindow_ScaleModeOriginal">原始大小</s:String>
+    <s:String x:Key="PrintWindow_ScaleModeStretch">拉伸填滿</s:String>
+    <s:String x:Key="PrintWindow_Copies">列印份數</s:String>
+    <s:String x:Key="PrintWindow_Margins">邊距 (mm)</s:String>
+    <s:String x:Key="PrintWindow_MarginTop">上</s:String>
+    <s:String x:Key="PrintWindow_MarginBottom">下</s:String>
+    <s:String x:Key="PrintWindow_MarginLeft">左</s:String>
+    <s:String x:Key="PrintWindow_MarginRight">右</s:String>
+    <s:String x:Key="PrintWindow_CenterImage">圖片居中</s:String>
+    <s:String x:Key="PrintWindow_ImageInfo">圖片資訊</s:String>
+
+<s:String x:Key="ArchivePassword_Title">需要密碼</s:String>
+    <s:String x:Key="ArchivePassword_Prompt">該壓縮檔需要密碼</s:String>
+
+<s:String x:Key="FolderNav_Title">快速導航</s:String>
+    <s:String x:Key="FolderNav_Empty">沒有子資料夾</s:String>
+    <s:String x:Key="FolderNav_HintDefault">方向鍵移動選擇  •  Enter進入  •  Esc取消</s:String>
+    <s:String x:Key="FolderNav_HintCtrlTab">方向鍵移動選擇  •  Enter進入  •  Esc取消  •  鬆開Ctrl確認</s:String>
+
+<s:String x:Key="ContextMenu_OpenFile">開啟檔案 (Ctrl+O)</s:String>
+    <s:String x:Key="ContextMenu_OpenFolder">開啟資料夾 (Ctrl+F)</s:String>
+    <s:String x:Key="ContextMenu_Previous">上一張 (←)</s:String>
+    <s:String x:Key="ContextMenu_Next">下一張 (→)</s:String>
+    <s:String x:Key="ContextMenu_ZoomIn">放大 (+)</s:String>
+    <s:String x:Key="ContextMenu_ZoomOut">縮小 (-)</s:String>
+    <s:String x:Key="ContextMenu_ZoomToFit">適應視窗</s:String>
+    <s:String x:Key="ContextMenu_ZoomToActual">原始尺寸</s:String>
+    <s:String x:Key="ContextMenu_Rotate90">旋轉90°</s:String>
+    <s:String x:Key="ContextMenu_ToggleBookmark">收藏／取消收藏 (B)</s:String>
+    <s:String x:Key="ContextMenu_CopyToClipboard">複製到剪貼簿 (Ctrl+C)</s:String>
+    <s:String x:Key="ContextMenu_ShareCurrentImage">分享目前圖片 (LocalSend)</s:String>
+    <s:String x:Key="ContextMenu_OpenInExplorer">在檔案總管中顯示</s:String>
+    <s:String x:Key="ContextMenu_DeleteImage">刪除 (Delete)</s:String>
+    <s:String x:Key="ContextMenu_Print">列印 (Ctrl+P)</s:String>
+    <s:String x:Key="ContextMenu_FullScreen">全螢幕 (F11)</s:String>
+    <s:String x:Key="ContextMenu_SlideShow">幻燈片 (S)</s:String>
+    <s:String x:Key="ContextMenu_ToggleViewMode">切換模式 (M)</s:String>
+    <s:String x:Key="ContextMenu_Settings">設定</s:String>
+    
+    <s:String x:Key="Menu_Copy">複製</s:String>
+    <s:String x:Key="Menu_Share">分享</s:String>
+    <s:String x:Key="Menu_Bookmark">收藏</s:String>
+    <s:String x:Key="Menu_Bookmarked">已收藏</s:String>
+    <s:String x:Key="Menu_Rotate">旋轉</s:String>
+    <s:String x:Key="Menu_Delete">刪除</s:String>
+    <s:String x:Key="Menu_OpenFile">開啟檔案…</s:String>
+    <s:String x:Key="Menu_OpenFolder">開啟資料夾…</s:String>
+    <s:String x:Key="Menu_Previous">上一張</s:String>
+    <s:String x:Key="Menu_Next">下一張</s:String>
+    <s:String x:Key="Menu_Zoom">縮放</s:String>
+    <s:String x:Key="Menu_Fit">適應</s:String>
+    <s:String x:Key="Menu_ViewMode">檢視模式</s:String>
+    <s:String x:Key="Menu_ModeSingle">單頁</s:String>
+    <s:String x:Key="Menu_ModeDouble">雙頁</s:String>
+    <s:String x:Key="Menu_ModeManga">漫畫（直向捲動）</s:String>
+    <s:String x:Key="Menu_ModeMangaShort">漫畫</s:String>
+    <s:String x:Key="Menu_ModeHint">按 M 依序切換</s:String>
+    <s:String x:Key="Menu_FullScreen">全螢幕</s:String>
+    <s:String x:Key="Menu_SlideShow">幻燈片</s:String>
+    <s:String x:Key="Menu_Sharpen">銳化</s:String>
+    <s:String x:Key="Waterfall_LongImage">長圖</s:String>
+    <s:String x:Key="Waterfall_Layout">排列</s:String>
+    <s:String x:Key="Waterfall_CountSuffix"> 張</s:String>
+    <s:String x:Key="Waterfall_SizeTip">縮圖大小（也可以按 Ctrl＋滾輪）</s:String>
+    <s:String x:Key="WaterfallLayout_Masonry">錯落</s:String>
+    <s:String x:Key="WaterfallLayout_Justified">等高列</s:String>
+    <s:String x:Key="WaterfallLayout_Grid">格子</s:String>
+    <s:String x:Key="Settings_GroupWaterfall">瀑布流</s:String>
+    <s:String x:Key="Settings_WaterfallLayout">排列方式</s:String>
+    <s:String x:Key="Settings_WaterfallLayoutDesc">錯落：高度照比例、不留黑邊；等高列：每列等高、照檔案順序；格子：經典外觀</s:String>
+    <s:String x:Key="Settings_WaterfallItemSize">縮圖大小（瀑布流裡按 Ctrl＋滾輪也可以調）</s:String>
+    <s:String x:Key="Settings_WaterfallShowFileName">一直顯示檔名</s:String>
+    <s:String x:Key="Settings_WaterfallShowFileNameDesc">關閉時滑鼠移至縮圖上才顯示檔名與尺寸</s:String>
+    <s:String x:Key="Menu_RevealInExplorer">在檔案總管中顯示</s:String>
+    <s:String x:Key="Menu_Print">列印…</s:String>
+    <s:String x:Key="Menu_Settings">設定…</s:String>
+</ResourceDictionary>

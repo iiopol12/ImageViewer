@@ -56,7 +56,6 @@ namespace ImageViewer.Helpers
             public Color HeaderGradientEnd { get; }
         }
 
-        // 深色主题
         private static readonly ThemePalette DarkPalette = new(
             primary: Color.FromRgb(0x34, 0x98, 0xDB),
             primaryDark: Color.FromRgb(0x29, 0x80, 0xB9),
@@ -73,7 +72,6 @@ namespace ImageViewer.Helpers
             headerGradientMiddle: Color.FromRgb(0x1F, 0x2C, 0x3B),
             headerGradientEnd: Color.FromRgb(0x20, 0x25, 0x2F));
 
-        // 浅色主题
         private static readonly ThemePalette LightPalette = new(
             primary: Color.FromRgb(0x00, 0x78, 0xD4),
             primaryDark: Color.FromRgb(0x00, 0x5A, 0x9E),
@@ -90,33 +88,31 @@ namespace ImageViewer.Helpers
             headerGradientMiddle: Color.FromRgb(0x47, 0x52, 0x5e),
             headerGradientEnd: Color.FromRgb(0x5c, 0x60, 0x67));
 
-        // 柔和粉红主题（浅色背景）
         private static readonly ThemePalette SoftPinkPalette = new(
-            primary: Color.FromRgb(0xE9, 0x1E, 0x63),      // 粉红主色
-            primaryDark: Color.FromRgb(0xC2, 0x18, 0x5B),  // 深粉红
-            accent: Color.FromRgb(0xFF, 0x40, 0x81),       // 亮粉红强调色
-            backgroundDark: Color.FromRgb(0xFC, 0xE4, 0xEC),   // 浅粉红背景
-            backgroundMedium: Color.FromRgb(0xFF, 0xF0, 0xF5), // 更浅的粉白
-            backgroundLight: Color.FromRgb(0xF8, 0xBB, 0xD0),  // 粉色高亮
-            foreground: Color.FromRgb(0x31, 0x1B, 0x27),       // 深玫红文字
-            foregroundDim: Color.FromRgb(0x88, 0x0E, 0x4F),    // 暗粉红次要文字
-            imageBackground: Color.FromRgb(0xFF, 0xF5, 0xF8),  // 图片区背景
+            primary: Color.FromRgb(0xE9, 0x1E, 0x63),
+            primaryDark: Color.FromRgb(0xC2, 0x18, 0x5B),
+            accent: Color.FromRgb(0xFF, 0x40, 0x81),
+            backgroundDark: Color.FromRgb(0xFC, 0xE4, 0xEC),
+            backgroundMedium: Color.FromRgb(0xFF, 0xF0, 0xF5),
+            backgroundLight: Color.FromRgb(0xF8, 0xBB, 0xD0),
+            foreground: Color.FromRgb(0x31, 0x1B, 0x27),
+            foregroundDim: Color.FromRgb(0x88, 0x0E, 0x4F),
+            imageBackground: Color.FromRgb(0xFF, 0xF5, 0xF8),
             toolbarBackground: Color.FromRgb(0xFC, 0xE4, 0xEC),
             cardBackground: Color.FromRgb(0xFF, 0xFF, 0xFF),
             headerGradientStart: Color.FromRgb(0xEC, 0x40, 0x7A),
             headerGradientMiddle: Color.FromRgb(0xE9, 0x1E, 0x63),
             headerGradientEnd: Color.FromRgb(0xAD, 0x14, 0x57));
 
-        // 辣红色主题（深色背景）
         private static readonly ThemePalette HotRedPalette = new(
-            primary: Color.FromRgb(0xF4, 0x43, 0x36),      // 辣红主色
-            primaryDark: Color.FromRgb(0xD3, 0x2F, 0x2F),  // 深红
-            accent: Color.FromRgb(0xFF, 0x52, 0x52),       // 亮红强调色
-            backgroundDark: Color.FromRgb(0x1A, 0x0A, 0x0A),   // 深红黑背景
-            backgroundMedium: Color.FromRgb(0x2D, 0x15, 0x15), // 暗红背景
-            backgroundLight: Color.FromRgb(0x4A, 0x20, 0x20),  // 红色高亮
-            foreground: Color.FromRgb(0xFF, 0xEB, 0xEE),       // 浅粉白文字
-            foregroundDim: Color.FromRgb(0xEF, 0x9A, 0x9A),    // 浅红次要文字
+            primary: Color.FromRgb(0xF4, 0x43, 0x36),
+            primaryDark: Color.FromRgb(0xD3, 0x2F, 0x2F),
+            accent: Color.FromRgb(0xFF, 0x52, 0x52),
+            backgroundDark: Color.FromRgb(0x1A, 0x0A, 0x0A),
+            backgroundMedium: Color.FromRgb(0x2D, 0x15, 0x15),
+            backgroundLight: Color.FromRgb(0x4A, 0x20, 0x20),
+            foreground: Color.FromRgb(0xFF, 0xEB, 0xEE),
+            foregroundDim: Color.FromRgb(0xEF, 0x9A, 0x9A),
             imageBackground: Color.FromRgb(0x2D, 0x15, 0x15),
             toolbarBackground: Color.FromRgb(0x2D, 0x15, 0x15),
             cardBackground: Color.FromRgb(0x22, 0x10, 0x10),
@@ -124,16 +120,15 @@ namespace ImageViewer.Helpers
             headerGradientMiddle: Color.FromRgb(0x8B, 0x0A, 0x0A),
             headerGradientEnd: Color.FromRgb(0x5D, 0x00, 0x00));
 
-        // 海洋蓝主题（深色背景）
         private static readonly ThemePalette OceanPalette = new(
-            primary: Color.FromRgb(0x00, 0xBC, 0xD4),      // 青色主色
-            primaryDark: Color.FromRgb(0x00, 0x97, 0xA7),  // 深青色
-            accent: Color.FromRgb(0x00, 0xE5, 0xFF),       // 亮青色强调
-            backgroundDark: Color.FromRgb(0x0A, 0x16, 0x1A),   // 深蓝黑
-            backgroundMedium: Color.FromRgb(0x12, 0x24, 0x2D), // 深海蓝
-            backgroundLight: Color.FromRgb(0x1E, 0x3A, 0x46),  // 蓝色高亮
-            foreground: Color.FromRgb(0xE0, 0xF7, 0xFA),       // 浅青白文字
-            foregroundDim: Color.FromRgb(0x80, 0xDE, 0xEA),    // 青色次要文字
+            primary: Color.FromRgb(0x00, 0xBC, 0xD4),
+            primaryDark: Color.FromRgb(0x00, 0x97, 0xA7),
+            accent: Color.FromRgb(0x00, 0xE5, 0xFF),
+            backgroundDark: Color.FromRgb(0x0A, 0x16, 0x1A),
+            backgroundMedium: Color.FromRgb(0x12, 0x24, 0x2D),
+            backgroundLight: Color.FromRgb(0x1E, 0x3A, 0x46),
+            foreground: Color.FromRgb(0xE0, 0xF7, 0xFA),
+            foregroundDim: Color.FromRgb(0x80, 0xDE, 0xEA),
             imageBackground: Color.FromRgb(0x12, 0x24, 0x2D),
             toolbarBackground: Color.FromRgb(0x12, 0x24, 0x2D),
             cardBackground: Color.FromRgb(0x0D, 0x1B, 0x22),
@@ -141,16 +136,15 @@ namespace ImageViewer.Helpers
             headerGradientMiddle: Color.FromRgb(0x00, 0x4D, 0x61),
             headerGradientEnd: Color.FromRgb(0x00, 0x2A, 0x3A));
 
-        // 森林绿主题（深色背景）
         private static readonly ThemePalette ForestPalette = new(
-            primary: Color.FromRgb(0x4C, 0xAF, 0x50),      // 绿色主色
-            primaryDark: Color.FromRgb(0x38, 0x8E, 0x3C),  // 深绿色
-            accent: Color.FromRgb(0x8B, 0xC3, 0x4A),       // 亮绿强调
-            backgroundDark: Color.FromRgb(0x0A, 0x14, 0x0A),   // 深绿黑
-            backgroundMedium: Color.FromRgb(0x15, 0x28, 0x15), // 暗绿背景
-            backgroundLight: Color.FromRgb(0x25, 0x40, 0x25),  // 绿色高亮
-            foreground: Color.FromRgb(0xE8, 0xF5, 0xE9),       // 浅绿白文字
-            foregroundDim: Color.FromRgb(0xA5, 0xD6, 0xA7),    // 浅绿次要文字
+            primary: Color.FromRgb(0x4C, 0xAF, 0x50),
+            primaryDark: Color.FromRgb(0x38, 0x8E, 0x3C),
+            accent: Color.FromRgb(0x8B, 0xC3, 0x4A),
+            backgroundDark: Color.FromRgb(0x0A, 0x14, 0x0A),
+            backgroundMedium: Color.FromRgb(0x15, 0x28, 0x15),
+            backgroundLight: Color.FromRgb(0x25, 0x40, 0x25),
+            foreground: Color.FromRgb(0xE8, 0xF5, 0xE9),
+            foregroundDim: Color.FromRgb(0xA5, 0xD6, 0xA7),
             imageBackground: Color.FromRgb(0x15, 0x28, 0x15),
             toolbarBackground: Color.FromRgb(0x15, 0x28, 0x15),
             cardBackground: Color.FromRgb(0x10, 0x1E, 0x10),
@@ -181,7 +175,6 @@ namespace ImageViewer.Helpers
 
             var palette = GetPalette(theme);
 
-            // 更新颜色资源
             UpdateColor(resources, "PrimaryColor", palette.Primary);
             UpdateColor(resources, "PrimaryDarkColor", palette.PrimaryDark);
             UpdateColor(resources, "AccentColor", palette.Accent);
@@ -197,7 +190,6 @@ namespace ImageViewer.Helpers
             UpdateColor(resources, "HeaderGradientMiddleColor", palette.HeaderGradientMiddle);
             UpdateColor(resources, "HeaderGradientEndColor", palette.HeaderGradientEnd);
 
-            // 更新画笔资源
             UpdateBrush(resources, "PrimaryBrush", palette.Primary);
             UpdateBrush(resources, "PrimaryDarkBrush", palette.PrimaryDark);
             UpdateBrush(resources, "AccentBrush", palette.Accent);
@@ -210,11 +202,42 @@ namespace ImageViewer.Helpers
             UpdateBrush(resources, "ToolbarBackgroundBrush", palette.ToolbarBackground);
             UpdateBrush(resources, "CardBackgroundBrush", palette.CardBackground);
 
-            // 更新渐变画笔
+            var isLight = Luminance(palette.BackgroundMedium) > 0.5;
+            UpdateBrush(resources, "SegmentBackgroundBrush",
+                Blend(palette.ToolbarBackground, Colors.Black, isLight ? 0.08 : 0.28));
+            UpdateBrush(resources, "SegmentActiveBrush", isLight ? Colors.White : palette.BackgroundLight);
+            UpdateBrush(resources, "WindowButtonHoverBrush",
+                Blend(palette.BackgroundMedium, isLight ? Colors.Black : Colors.White, 0.08));
+            UpdateBrush(resources, "WindowButtonPressedBrush",
+                Blend(palette.BackgroundMedium, isLight ? Colors.Black : Colors.White, 0.14));
+            UpdateBrush(resources, "MenuChipBrush",
+                Blend(palette.BackgroundMedium, isLight ? Colors.Black : Colors.White, isLight ? 0.05 : 0.06));
+            UpdateBrush(resources, "MenuDimBrush", Blend(palette.ForegroundDim, palette.Foreground, 0.25));
+            var overlay = Blend(palette.BackgroundMedium, isLight ? Colors.White : Colors.Black, 0.12);
+            UpdateBrush(resources, "OverlayBarBrush", Color.FromArgb(0xF0, overlay.R, overlay.G, overlay.B));
+            UpdateBrush(resources, "DividerBrush", Blend(palette.CardBackground, palette.Foreground, isLight ? 0.12 : 0.08));
+            UpdateBrush(resources, "NavBackgroundBrush", Blend(palette.BackgroundDark, palette.BackgroundMedium, 0.32));
+            UpdateBrush(resources, "PaneBackgroundBrush", Blend(palette.BackgroundDark, palette.BackgroundMedium, 0.2));
+            var primaryIsRed = palette.Primary.R > 200 && palette.Primary.G < 110 && palette.Primary.B < 110;
+            UpdateBrush(resources, "DangerBrush",
+                isLight ? Color.FromRgb(0xD1, 0x34, 0x38)
+                : primaryIsRed ? Color.FromRgb(0xFF, 0x8A, 0x80) : Color.FromRgb(0xE7, 0x4C, 0x3C));
+
             UpdateGradientBrush(resources, "HeaderGradientBrush",
                 palette.HeaderGradientStart,
                 palette.HeaderGradientMiddle,
                 palette.HeaderGradientEnd);
+        }
+
+        private static double Luminance(Color c)
+        {
+            return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+        }
+
+        private static Color Blend(Color from, Color to, double amount)
+        {
+            byte Mix(byte a, byte b) => (byte)System.Math.Round(a + (b - a) * amount);
+            return Color.FromRgb(Mix(from.R, to.R), Mix(from.G, to.G), Mix(from.B, to.B));
         }
 
         private static void UpdateColor(ResourceDictionary resources, string key, Color color)

@@ -2,28 +2,69 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:s="clr-namespace:System;assembly=mscorlib">
 
-    <!-- ==================== App Title ==================== -->
-    <s:String x:Key="App_Title">漫游</s:String>
+<s:String x:Key="App_Title">漫遊</s:String>
 
-    <!-- ==================== Window Title ==================== -->
-    <s:String x:Key="Settings_WindowTitle">Settings</s:String>
+<s:String x:Key="Settings_WindowTitle">Settings</s:String>
 
-    <!-- ==================== Left Navigation ==================== -->
-    <s:String x:Key="Nav_Settings">Settings</s:String>
+<s:String x:Key="Nav_Settings">Settings</s:String>
     <s:String x:Key="Nav_Favorites">Favorites</s:String>
     <s:String x:Key="Nav_Associations">Assoc</s:String>
 
-    <!-- ==================== Page Titles ==================== -->
-    <s:String x:Key="Page_GeneralSettings">General Settings</s:String>
+<s:String x:Key="Page_GeneralSettings">General Settings</s:String>
     <s:String x:Key="Page_Favorites">Favorites</s:String>
     <s:String x:Key="Page_Associations">Association Settings</s:String>
 
-    <!-- ==================== General Settings Header ==================== -->
+<s:String x:Key="Settings_NavTitle">漫遊 Settings</s:String>
+    <s:String x:Key="Settings_SearchPlaceholder">Search settings</s:String>
+    <s:String x:Key="Settings_VersionLabel" xml:space="preserve">Version </s:String>
+    <s:String x:Key="Nav_General">General</s:String>
+    <s:String x:Key="Nav_Display">Display</s:String>
+    <s:String x:Key="Nav_Browse">Browsing &amp; Scrolling</s:String>
+    <s:String x:Key="Nav_Manga">Manga Mode</s:String>
+    <s:String x:Key="Nav_Slideshow">Slideshow</s:String>
+    <s:String x:Key="Nav_Performance">Performance &amp; Archives</s:String>
+    <s:String x:Key="Nav_Filter">Filters</s:String>
+    <s:String x:Key="Nav_Share">Sharing (LocalSend)</s:String>
+    <s:String x:Key="Nav_About">About &amp; Updates</s:String>
+    <s:String x:Key="Nav_FavoriteFolders">Favorite Folders</s:String>
+    <s:String x:Key="Nav_FileAssociations">File Associations</s:String>
+    <s:String x:Key="Segment_Single">Single</s:String>
+    <s:String x:Key="Segment_Double">Double</s:String>
+    <s:String x:Key="Segment_Manga">Manga</s:String>
+    <s:String x:Key="Settings_ThemeDesc">Interface colors, applied right away</s:String>
+    <s:String x:Key="Settings_LanguageDesc">Fully applied after reopening windows</s:String>
+    <s:String x:Key="Settings_DefaultViewModeDesc">Used when a new folder is opened; press M to switch later</s:String>
+    <s:String x:Key="Settings_MapProviderDesc">Site opened by "View map" in the info panel</s:String>
+    <s:String x:Key="Settings_GroupWindow">Window</s:String>
+    <s:String x:Key="Settings_RememberReadingDesc">Return to the last image when a folder is reopened</s:String>
+    <s:String x:Key="Settings_FreezeDuringResizeTitle">Freeze the picture while resizing the window</s:String>
+    <s:String x:Key="Settings_FreezeDuringResizeDesc">Reduces flicker while resizing</s:String>
+    <s:String x:Key="Settings_ShowStatusBarTitle">Show status bar</s:String>
+    <s:String x:Key="Settings_ShowStatusBarDesc">Info, zoom and position at the bottom of the window</s:String>
+    <s:String x:Key="Settings_SharpenScopeDesc">"Zoomed in only": sharpen when the picture is larger than the image</s:String>
+    <s:String x:Key="Settings_SharpenPreviewOriginal">Original</s:String>
+    <s:String x:Key="Settings_SharpenPreviewSharpened">Sharpened</s:String>
+    <s:String x:Key="Settings_SharpenPreviewHint">Drag the divider to compare; switch the zoom at the bottom right</s:String>
+    <s:String x:Key="Settings_GroupLayout">Layout</s:String>
+    <s:String x:Key="Settings_ThumbnailBarDesc">Manga mode always uses the side</s:String>
+    <s:String x:Key="Settings_ScrollWheelDesc">Whether the wheel zooms or turns pages in single and double page modes</s:String>
+    <s:String x:Key="Settings_SmoothScrollDesc">Animate scrolling (manga, waterfall) and zooming (single page, double page, manga)</s:String>
+    <s:String x:Key="Settings_GroupSubfolders">Subfolders</s:String>
+    <s:String x:Key="Settings_GroupSizeFilter">Image size</s:String>
+    <s:String x:Key="Settings_GroupFileSizeFilter">File size</s:String>
+    <s:String x:Key="Settings_LocalSendPathDesc">Pick LocalSend.exe; the share button uses it to send images</s:String>
+    <s:String x:Key="Settings_AboutVersion">Current version</s:String>
+    <s:String x:Key="Settings_AboutWebsite">Community &amp; updates</s:String>
+    <s:String x:Key="Settings_AboutWebsiteDesc">Visit web for releases and issue reporting</s:String>
+    <s:String x:Key="Favorites_PageHint">Press Ctrl+Tab in the main window to switch between favorite folders</s:String>
+    <s:String x:Key="Favorites_SelectMultiple">Select multiple</s:String>
+    <s:String x:Key="Favorites_ImageCountSuffix" xml:space="preserve"> images</s:String>
+    <s:String x:Key="Favorites_FolderNotFound">Folder not found</s:String>
+    <s:String x:Key="Favorites_Images">Images</s:String>
 
-    <s:String x:Key="Settings_HeaderSubtitle">Customize view mode, theme and display options</s:String>
+<s:String x:Key="Settings_HeaderSubtitle">Customize view mode, theme and display options</s:String>
 
-    <!-- ==================== Basic Settings ==================== -->
-    <s:String x:Key="Settings_DefaultViewMode">Default View Mode</s:String>
+<s:String x:Key="Settings_DefaultViewMode">Default View Mode</s:String>
     <s:String x:Key="ViewMode_Single">Single Image</s:String>
     <s:String x:Key="ViewMode_Manga">Manga Mode</s:String>
     <s:String x:Key="ViewMode_DoublePage">Double Page</s:String>
@@ -36,13 +77,26 @@
     <s:String x:Key="Theme_Ocean">Ocean Blue</s:String>
     <s:String x:Key="Theme_Forest">Forest Green</s:String>
 
-    <s:String x:Key="Settings_Language">语言 / Language</s:String>
-    <s:String x:Key="Language_Chinese">简体中文</s:String>
+    <s:String x:Key="Settings_Language">Language</s:String>
+    <s:String x:Key="Language_Chinese">Chinese (Simplified)</s:String>
+    <s:String x:Key="Language_ChineseTraditional">Chinese (Traditional)</s:String>
     <s:String x:Key="Language_English">English</s:String>
 
     <s:String x:Key="Settings_ScrollWheel">Scroll Wheel</s:String>
     <s:String x:Key="ScrollWheel_Zoom">Zoom</s:String>
     <s:String x:Key="ScrollWheel_Navigate">Navigate</s:String>
+    <s:String x:Key="Settings_SmoothScroll">Smooth scrolling and zoom</s:String>
+    <s:String x:Key="SmoothScroll_Linear">Linear</s:String>
+    <s:String x:Key="SmoothScroll_Ease">Ease</s:String>
+    <s:String x:Key="Settings_SmoothScrollSpeed">Speed (ms, lower is faster)</s:String>
+    <s:String x:Key="Settings_SharpenTitle">Display Sharpening</s:String>
+    <s:String x:Key="Settings_SharpenEnabled">Enable sharpening (press E in the main window)</s:String>
+    <s:String x:Key="Settings_SharpenStrength">Strength</s:String>
+    <s:String x:Key="Settings_SharpenScope">Apply when</s:String>
+    <s:String x:Key="SharpenScope_OnlyWhenZoomedIn">Only when zoomed in</s:String>
+    <s:String x:Key="SharpenScope_Always">Always</s:String>
+    <s:String x:Key="Settings_SharpenHint">Affects the display only, the image file is not changed. Single and double page modes; press E in the main window.</s:String>
+    <s:String x:Key="Settings_SharpenUnavailable">The graphics card does not support the sharpening shader.</s:String>
 
     <s:String x:Key="Settings_MapProvider">Map Provider</s:String>
     <s:String x:Key="MapProvider_Amap">Amap</s:String>
@@ -54,17 +108,19 @@
     <s:String x:Key="SingleDoubleBarLayout_Side">Side (Vertical)</s:String>
 
     <s:String x:Key="Settings_MangaGap">Manga Gap (px)</s:String>
+    <s:String x:Key="Settings_MangaPageWidth">Manga Page Width (% of window)</s:String>
+    <s:String x:Key="Settings_MangaPageWidthFit">Fit width</s:String>
+    <s:String x:Key="Settings_MangaSmoothHintPrefix">Scroll and zoom animation follows </s:String>
+    <s:String x:Key="Settings_MangaSmoothHintLink">Browse &amp; Scroll → Smooth scrolling and zoom</s:String>
     <s:String x:Key="Settings_MangaKeyboardScrollStep">Manga Arrow Scroll Step (px)</s:String>
     <s:String x:Key="Settings_MangaAutoScrollSpeed">Manga Auto Scroll Speed (px/s)</s:String>
 
-    <!-- ==================== Slideshow Settings ==================== -->
-    <s:String x:Key="Settings_SlideshowTitle">Slideshow Settings</s:String>
+<s:String x:Key="Settings_SlideshowTitle">Slideshow Settings</s:String>
     <s:String x:Key="Settings_SlideshowInterval">Interval (seconds)</s:String>
     <s:String x:Key="Settings_SlideshowShuffle">Shuffle</s:String>
     <s:String x:Key="Settings_ShuffleEnabled">Enable shuffle (Single mode)</s:String>
 
-    <!-- ==================== Performance Settings ==================== -->
-    <s:String x:Key="Settings_PerformanceTitle">Performance Settings</s:String>
+<s:String x:Key="Settings_PerformanceTitle">Performance Settings</s:String>
     <s:String x:Key="Settings_PreloadCount">Preload Count</s:String>
     <s:String x:Key="Settings_ThumbnailSize">Thumbnail Size</s:String>
     <s:String x:Key="Settings_MangaDecodeWidth">Manga Decode Width (px)</s:String>
@@ -72,8 +128,7 @@
     <s:String x:Key="Archive_Stream">Memory Stream (Default)</s:String>
     <s:String x:Key="Archive_TempExtract">Extract to Temp</s:String>
 
-    <!-- ==================== Filter Settings ==================== -->
-    <s:String x:Key="Settings_FilterTitle">Filter Settings</s:String>
+<s:String x:Key="Settings_FilterTitle">Filter Settings</s:String>
     <s:String x:Key="Settings_FilterHint">0 means no limit, Ctrl+Shift+F to toggle filters</s:String>
     <s:String x:Key="Settings_EnableFilters">Enable filters (folders only)</s:String>
     <s:String x:Key="Settings_SizeFilter">Enable size filter</s:String>
@@ -85,8 +140,7 @@
     <s:String x:Key="Settings_MinFileSize">Min Size (KB)</s:String>
     <s:String x:Key="Settings_MaxFileSize">Max Size (MB)</s:String>
 
-    <!-- ==================== Behavior Settings ==================== -->
-    <s:String x:Key="Settings_BehaviorTitle">Behavior Settings</s:String>
+<s:String x:Key="Settings_BehaviorTitle">Behavior Settings</s:String>
     <s:String x:Key="Settings_RememberPosition">Remember window position and size</s:String>
     <s:String x:Key="Settings_RememberReading">Remember last reading position</s:String>
     <s:String x:Key="Settings_FreezeDuringResize">Freeze during resize (reduce jitter)</s:String>
@@ -96,27 +150,23 @@
     <s:String x:Key="ScanDepth_Current">0 (Current only)</s:String>
     <s:String x:Key="ScanDepth_Infinite">Unlimited</s:String>
 
-    <!-- ==================== LocalSend ==================== -->
-    <s:String x:Key="Settings_LocalSendTitle">LocalSend Settings</s:String>
+<s:String x:Key="Settings_LocalSendTitle">LocalSend Settings</s:String>
     <s:String x:Key="Settings_LocalSendPath">Executable Path</s:String>
     <s:String x:Key="Button_Browse">Browse...</s:String>
 
-    <!-- ==================== Version and Community ==================== -->
-    <s:String x:Key="Settings_AboutTitle">Version &amp; Community</s:String>
+<s:String x:Key="Settings_AboutTitle">Version &amp; Community</s:String>
     <s:String x:Key="Settings_CurrentVersion">Current Version:</s:String>
     <s:String x:Key="Settings_Website">Website:</s:String>
     <s:String x:Key="Button_OpenWebsite">Open Website</s:String>
 
-    <!-- ==================== Bottom Buttons ==================== -->
-    <s:String x:Key="Button_Cancel">Cancel</s:String>
+<s:String x:Key="Button_Cancel">Cancel</s:String>
     <s:String x:Key="Button_Save">Save</s:String>
     <s:String x:Key="Button_OpenImage">Open Image</s:String>
     <s:String x:Key="Button_OpenFolder">Open Folder</s:String>
     <s:String x:Key="Button_Print">Print</s:String>
     <s:String x:Key="Button_Confirm">OK</s:String>
 
-    <!-- ==================== Favorites Page ==================== -->
-    <s:String x:Key="Favorites_FoldersTitle">Favorite Folders</s:String>
+<s:String x:Key="Favorites_FoldersTitle">Favorite Folders</s:String>
     <s:String x:Key="Favorites_FoldersHint">Expand cards to view images, Ctrl+Tab to switch</s:String>
     <s:String x:Key="Favorites_Folders">Folders</s:String>
     <s:String x:Key="Favorites_Sort">Sort</s:String>
@@ -144,15 +194,16 @@
     <s:String x:Key="Status_Loading">Loading...</s:String>
     <s:String x:Key="Status_NoPreview">No Preview</s:String>
     <s:String x:Key="Status_FileNotExists">File Not Found</s:String>
+    <s:String x:Key="Status_NoImages">No images</s:String>
     <s:String x:Key="Button_Back">Back</s:String>
     <s:String x:Key="Favorites_NoImagesInFolder">No favorite images in this folder</s:String>
-    <!-- ==================== Associations Page ==================== -->
+
     <s:String x:Key="Associations_Title">Association Settings</s:String>
     <s:String x:Key="Associations_Subtitle">Select image formats to associate with ImageViewer</s:String>
     <s:String x:Key="Associations_Normal">Normal</s:String>
- 
+
     <s:String x:Key="Associations_NoteTitle">Notes</s:String>
-    <s:String x:Key="Associations_Note1">PDF, RAR/CAR, ZIP/CAZ can be opened in-app but are not available for file association.</s:String>
+    <s:String x:Key="Associations_Note1">PDF, RAR/CBR and ZIP/CBZ files can be opened in the app, but cannot be associated with the system.</s:String>
     <s:String x:Key="Associations_Note2">RAW formats use system WIC decoder first (install Raw Image Extension from Microsoft Store); falls back to Magick.NET if unsupported.</s:String>
     <s:String x:Key="Associations_FormatSelect">Format Selection</s:String>
     <s:String x:Key="Associations_TotalPrefix">Total </s:String>
@@ -163,8 +214,7 @@
     <s:String x:Key="Associations_RawFormats">RAW Formats</s:String>
     <s:String x:Key="Button_ApplyAssociations">Apply Associations</s:String>
 
-    <!-- ==================== Message Dialogs ==================== -->
-    <s:String x:Key="Msg_SelectFormat">Please select at least one format.</s:String>
+<s:String x:Key="Msg_SelectFormat">Please select at least one format.</s:String>
     <s:String x:Key="Msg_Hint">Notice</s:String>
     <s:String x:Key="Msg_Complete">Complete</s:String>
     <s:String x:Key="Msg_AssociationSuccess">Registry updated. The following formats will now open with ImageViewer: {0}.
@@ -187,10 +237,7 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="Error_WebsiteUrlNotSet">Please set the website address first.</s:String>
     <s:String x:Key="Error_OpenWebsiteFailed">Failed to open website: {0}</s:String>
 
-
-
-    <!-- ==================== Toolbar ToolTips ==================== -->
-    <s:String x:Key="ToolTip_OpenFile">Open File (Ctrl+O)</s:String>
+<s:String x:Key="ToolTip_OpenFile">Open File (Ctrl+O)</s:String>
     <s:String x:Key="ToolTip_OpenFolder">Open Folder (Ctrl+F)</s:String>
     <s:String x:Key="ToolTip_ZoomOut">Zoom Out (-)</s:String>
     <s:String x:Key="ToolTip_ZoomIn">Zoom In (+)</s:String>
@@ -198,7 +245,7 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="ToolTip_SwitchToFitWindow">Switch to Fit Window (Ctrl+0)</s:String>
     <s:String x:Key="ToolTip_SingleMode">Single Image Mode</s:String>
     <s:String x:Key="ToolTip_MangaMode">Manga Mode</s:String>
-    <s:String x:Key="ToolTip_MangaAutoScroll">Manga Auto Scroll (Ctrl+S)</s:String>
+    <s:String x:Key="ToolTip_MangaAutoScroll">Manga Auto Scroll (Ctrl+Space / Ctrl+S)</s:String>
     <s:String x:Key="ToolTip_DoublePageMode">Double Page Mode</s:String>
     <s:String x:Key="ToolTip_Rotate90">Rotate 90°</s:String>
     <s:String x:Key="ToolTip_Bookmark">Bookmark (B)</s:String>
@@ -208,31 +255,47 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="ToolTip_FullScreen">Full Screen (F11)</s:String>
     <s:String x:Key="ToolTip_ToggleSidebar">Toggle Thumbnail Bar</s:String>
     <s:String x:Key="ToolTip_ToggleWaterfallView">Toggle Waterfall View</s:String>
+    <s:String x:Key="ToolTip_More">More</s:String>
+    <s:String x:Key="WindowButton_Minimize">Minimize</s:String>
+    <s:String x:Key="WindowButton_Maximize">Maximize</s:String>
+    <s:String x:Key="WindowButton_Restore">Restore</s:String>
+    <s:String x:Key="WindowButton_Close">Close</s:String>
     <s:String x:Key="ToolTip_BookmarkCurrentFolder">Bookmark/Unbookmark current path</s:String>
     <s:String x:Key="ToolTip_ViewImageInfo">View image information</s:String>
     <s:String x:Key="ToolTip_BookmarkCurrentImage">Bookmark current image (Single mode only)</s:String>
     <s:String x:Key="ToolTip_CloseInfoPanel">Close info panel</s:String>
     <s:String x:Key="ToolTip_OpenWebsite">Open website in default browser</s:String>
 
-
-    <!-- ==================== Empty State ==================== -->
-    <s:String x:Key="EmptyState_DragDropHint">Drag and drop images or folders here</s:String>
+<s:String x:Key="EmptyState_DragDropHint">Drag and drop images or folders here</s:String>
     <s:String x:Key="EmptyState_ClickToolbarHint">or click toolbar to open file/folder</s:String>
     <s:String x:Key="EmptyState_ShortcutGuide">Shortcut Guide</s:String>
 
-    <!-- ==================== Main Window Empty State ==================== -->
-    <s:String x:Key="MainWindow_DragDropHint">Drag and drop images or folders here</s:String>
-    <s:String x:Key="MainWindow_ClickToolbarHint">or click toolbar to open file/folder</s:String>
+<s:String x:Key="MainWindow_DragDropHint">Drop images or a folder here</s:String>
+    <s:String x:Key="MainWindow_ClickToolbarHint">ZIP, RAR, CBZ, CBR archives and PDF files work too</s:String>
+
+    <s:String x:Key="InfoSection_File">FILE</s:String>
+    <s:String x:Key="InfoSection_Shooting">CAMERA</s:String>
+    <s:String x:Key="InfoLabel_Dimensions">Resolution</s:String>
+    <s:String x:Key="InfoLabel_Size">Size</s:String>
+    <s:String x:Key="InfoLabel_Modified">Modified</s:String>
+    <s:String x:Key="InfoLabel_Path">Location</s:String>
+    <s:String x:Key="InfoLabel_Camera">Camera</s:String>
+    <s:String x:Key="InfoLabel_DateTaken">Taken</s:String>
+    <s:String x:Key="InfoLabel_Aperture">Aperture</s:String>
+    <s:String x:Key="InfoLabel_Shutter">Shutter</s:String>
+    <s:String x:Key="InfoLabel_FocalLength">Focal</s:String>
+    <s:String x:Key="ToolTip_RenameFile">Rename (F2)</s:String>
+    <s:String x:Key="MainWindow_AllShortcuts">All shortcuts</s:String>
+    <s:String x:Key="MainWindow_CommonShortcuts">Common shortcuts</s:String>
     <s:String x:Key="MainWindow_ShortcutGuide">Shortcut Guide</s:String>
 
-    <!-- ==================== Shortcut Guide ==================== -->
-    <s:String x:Key="ShortcutGuide_FileOperations">File Operations</s:String>
+<s:String x:Key="ShortcutGuide_FileOperations">File Operations</s:String>
     <s:String x:Key="ShortcutGuide_ImageNavigation">Image Navigation</s:String>
     <s:String x:Key="ShortcutGuide_ViewControl">View Control</s:String>
+    <s:String x:Key="ShortcutGuide_MangaMode">Manga Mode</s:String>
     <s:String x:Key="ShortcutGuide_FunctionOperations">Function Operations</s:String>
 
-    <!-- ==================== Shortcut Descriptions ==================== -->
-    <s:String x:Key="Shortcut_OpenFileFolder">Open file/folder</s:String>
+<s:String x:Key="Shortcut_OpenFileFolder">Open file/folder</s:String>
     <s:String x:Key="Shortcut_FavoriteFolderSwitch">Switch favorite folders</s:String>
     <s:String x:Key="Shortcut_OpenFavoritesPage">Open favorites page</s:String>
     <s:String x:Key="Shortcut_PreviousNextImage">Previous/Next image</s:String>
@@ -242,6 +305,9 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="Shortcut_ExitFullScreenClose">Exit full screen/Close</s:String>
     <s:String x:Key="Shortcut_ZoomInOut">Zoom in/out</s:String>
     <s:String x:Key="Shortcut_FitActualToggle">Fit/Actual size toggle</s:String>
+    <s:String x:Key="Shortcut_MangaAutoScroll">Toggle manga auto scroll</s:String>
+    <s:String x:Key="Shortcut_MangaArrowScroll">Scroll by configured step</s:String>
+    <s:String x:Key="Shortcut_MangaMiddleAutoScroll">Web-style middle-button auto scroll</s:String>
     <s:String x:Key="Shortcut_SwitchViewMode">Switch view mode</s:String>
     <s:String x:Key="Shortcut_StartStopSlideshow">Start/Stop slideshow</s:String>
     <s:String x:Key="Shortcut_ToggleBookmark">Bookmark/Unbookmark</s:String>
@@ -252,9 +318,9 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="Shortcut_ToggleFilter">Enable/Disable filter</s:String>
     <s:String x:Key="Shortcut_OpenSettings">Open settings</s:String>
     <s:String x:Key="Shortcut_Print">Print</s:String>
+    <s:String x:Key="Shortcut_ToggleSharpen">Toggle sharpening</s:String>
 
-    <!-- ==================== Batch Actions ==================== -->
-    <s:String x:Key="BatchAction_Title">Batch actions</s:String>
+<s:String x:Key="BatchAction_Title">Batch actions</s:String>
     <s:String x:Key="BatchAction_SelectedCountPrefix">Selected </s:String>
     <x:Static x:Key="BatchAction_SelectedCountSuffix" Member="s:String.Empty"/>
     <s:String x:Key="BatchAction_Rotate90">Rotate 90°</s:String>
@@ -286,8 +352,7 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="BatchZip_SaveTitle">Save archive</s:String>
     <s:String x:Key="BatchZip_SaveFilter">Zip archive (*.zip)|*.zip</s:String>
 
-    <!-- ==================== Print Window ==================== -->
-    <s:String x:Key="PrintWindow_Title">Print Image</s:String>
+<s:String x:Key="PrintWindow_Title">Print Image</s:String>
     <s:String x:Key="PrintWindow_Preview">Print Preview</s:String>
     <s:String x:Key="PrintWindow_Printer">Printer</s:String>
     <s:String x:Key="PrintWindow_PaperSize">Paper Size</s:String>
@@ -310,18 +375,15 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="PrintWindow_CenterImage">Center image</s:String>
     <s:String x:Key="PrintWindow_ImageInfo">Image info</s:String>
 
-    <!-- ==================== Archive Password Dialog ==================== -->
-    <s:String x:Key="ArchivePassword_Title">Password Required</s:String>
+<s:String x:Key="ArchivePassword_Title">Password Required</s:String>
     <s:String x:Key="ArchivePassword_Prompt">This archive requires a password</s:String>
 
-    <!-- ==================== Folder Navigation ==================== -->
-    <s:String x:Key="FolderNav_Title">Quick Navigation</s:String>
+<s:String x:Key="FolderNav_Title">Quick Navigation</s:String>
     <s:String x:Key="FolderNav_Empty">No subfolders</s:String>
     <s:String x:Key="FolderNav_HintDefault">Arrow keys to move  •  Enter to open  •  Esc to cancel</s:String>
     <s:String x:Key="FolderNav_HintCtrlTab">Arrow keys to move  •  Enter to open  •  Esc to cancel  •  Release Ctrl to confirm</s:String>
 
-    <!-- ==================== Info Panel ==================== -->
-    <s:String x:Key="InfoPanel_Dimensions">Resolution: </s:String>
+<s:String x:Key="InfoPanel_Dimensions">Resolution: </s:String>
     <s:String x:Key="InfoPanel_BitDepth">Bit depth: </s:String>
     <s:String x:Key="InfoPanel_BitDepthSuffix"> bpp</s:String>
     <s:String x:Key="InfoPanel_FileSize">Size: </s:String>
@@ -335,15 +397,18 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="InfoPanel_GPS">GPS: </s:String>
     <s:String x:Key="InfoPanel_OpenMap">View map</s:String>
 
-    <!-- ==================== Sidebar ==================== -->
-    <s:String x:Key="Sidebar_Title">Image List</s:String>
+<s:String x:Key="Sidebar_Title">Image List</s:String>
+    <s:String x:Key="Sidebar_Locate">Back to current image</s:String>
+    <s:String x:Key="Sidebar_ModeLarge">Large thumbnails</s:String>
+    <s:String x:Key="Sidebar_ModeList">List</s:String>
+    <s:String x:Key="Sidebar_ResizeTip">Drag to resize, double-click to reset</s:String>
+    <s:String x:Key="Sidebar_CannotRead">Can't read</s:String>
+    <s:String x:Key="Sidebar_ReadingProgress">Reading progress</s:String>
 
-    <!-- ==================== Folder Switch Overlay ==================== -->
-    <s:String x:Key="FolderSwitch_Title">Switch Favorite Folder</s:String>
+<s:String x:Key="FolderSwitch_Title">Switch Favorite Folder</s:String>
     <s:String x:Key="FolderSwitch_Instructions">←/→ or Tab to select, Enter/Release Ctrl to enter, Esc/Q to cancel</s:String>
 
-    <!-- ====================  ContextMenu ==================== -->
-    <s:String x:Key="ContextMenu_OpenFile">Open File (Ctrl+O)</s:String>
+<s:String x:Key="ContextMenu_OpenFile">Open File (Ctrl+O)</s:String>
     <s:String x:Key="ContextMenu_OpenFolder">Open Folder (Ctrl+F)</s:String>
     <s:String x:Key="ContextMenu_Previous">Previous (←)</s:String>
     <s:String x:Key="ContextMenu_Next">Next (→)</s:String>
@@ -362,5 +427,43 @@ Try running as administrator or set defaults manually.</s:String>
     <s:String x:Key="ContextMenu_SlideShow">Slide Show (S)</s:String>
     <s:String x:Key="ContextMenu_ToggleViewMode">Switch Mode (M)</s:String>
     <s:String x:Key="ContextMenu_Settings">Settings</s:String>
-    
+
+    <s:String x:Key="Menu_Copy">Copy</s:String>
+    <s:String x:Key="Menu_Share">Share</s:String>
+    <s:String x:Key="Menu_Bookmark">Bookmark</s:String>
+    <s:String x:Key="Menu_Bookmarked">Bookmarked</s:String>
+    <s:String x:Key="Menu_Rotate">Rotate</s:String>
+    <s:String x:Key="Menu_Delete">Delete</s:String>
+    <s:String x:Key="Menu_OpenFile">Open File…</s:String>
+    <s:String x:Key="Menu_OpenFolder">Open Folder…</s:String>
+    <s:String x:Key="Menu_Previous">Previous</s:String>
+    <s:String x:Key="Menu_Next">Next</s:String>
+    <s:String x:Key="Menu_Zoom">Zoom</s:String>
+    <s:String x:Key="Menu_Fit">Fit</s:String>
+    <s:String x:Key="Menu_ViewMode">View Mode</s:String>
+    <s:String x:Key="Menu_ModeSingle">Single</s:String>
+    <s:String x:Key="Menu_ModeDouble">Double</s:String>
+    <s:String x:Key="Menu_ModeManga">Manga (vertical scroll)</s:String>
+    <s:String x:Key="Menu_ModeMangaShort">Manga</s:String>
+    <s:String x:Key="Menu_ModeHint">Press M to cycle</s:String>
+    <s:String x:Key="Menu_FullScreen">Full Screen</s:String>
+    <s:String x:Key="Menu_SlideShow">Slide Show</s:String>
+    <s:String x:Key="Waterfall_LongImage">Long</s:String>
+    <s:String x:Key="Waterfall_Layout">Layout</s:String>
+    <s:String x:Key="Waterfall_CountSuffix"> images</s:String>
+    <s:String x:Key="Waterfall_SizeTip">Thumbnail size (or Ctrl+wheel)</s:String>
+    <s:String x:Key="WaterfallLayout_Masonry">Masonry</s:String>
+    <s:String x:Key="WaterfallLayout_Justified">Rows</s:String>
+    <s:String x:Key="WaterfallLayout_Grid">Grid</s:String>
+    <s:String x:Key="Settings_GroupWaterfall">Waterfall</s:String>
+    <s:String x:Key="Settings_WaterfallLayout">Layout</s:String>
+    <s:String x:Key="Settings_WaterfallLayoutDesc">Masonry keeps each image's shape; Rows keep file order; Grid is the classic look</s:String>
+    <s:String x:Key="Settings_WaterfallItemSize">Thumbnail size (Ctrl+wheel in the waterfall also works)</s:String>
+    <s:String x:Key="Settings_WaterfallShowFileName">Always show file names</s:String>
+    <s:String x:Key="Settings_WaterfallShowFileNameDesc">When off, the name and size appear on hover</s:String>
+    <s:String x:Key="Menu_Sharpen">Sharpen</s:String>
+    <s:String x:Key="Menu_RevealInExplorer">Show in File Explorer</s:String>
+    <s:String x:Key="Menu_Print">Print…</s:String>
+    <s:String x:Key="Menu_Settings">Settings…</s:String>
+
 </ResourceDictionary>

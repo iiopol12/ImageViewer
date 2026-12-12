@@ -6,35 +6,40 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-	  <Version>1.2.3</Version>
+	  <Version>2.0.0</Version>
+	  <AssemblyName>漫遊</AssemblyName>
+	  <AssemblyTitle>漫遊</AssemblyTitle>
+	  <Product>漫遊</Product>
+	  <Description>漫遊圖片檢視器</Description>
 	  <ApplicationIcon>Image.ico</ApplicationIcon>
+	  <StartupObject>ImageViewer.Program</StartupObject>
+	  <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+	  <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Remove="Helpers\HotKeyManager.cs" />
   </ItemGroup>
 
-
-
-
-
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="14.13.0" />
-    <PackageReference Include="Magick.NET.SystemWindowsMedia" Version="8.0.21" />
+    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
+    <PackageReference Include="Magick.NET.SystemWindowsMedia" Version="9.0.3" />
     <PackageReference Include="Ookii.Dialogs.Wpf" Version="5.0.1" />
     <PackageReference Include="PdfiumViewer" Version="2.13.0" />
     <PackageReference Include="PdfiumViewer.Native.x86.v8-xfa" Version="2018.4.8.256" />
     <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" />
-    <PackageReference Include="SharpCompress" Version="0.48.1" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 
-
+  <ItemGroup>
+    <Resource Include="Image.ico" />
+    <Resource Include="Assets\AppIcon-20.png" />
+  </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Image.ico">
-      <CopyToOutputDirectory><Image Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" Stretch="Uniform" Source="/Image.ico" /></CopyToOutputDirectory>
-    </EmbeddedResource>
+    <EmbeddedResource Include="Effects\Sharpen.ps" LogicalName="ImageViewer.Effects.Sharpen.ps" />
+    <None Remove="Effects\Sharpen.ps" />
   </ItemGroup>
 
 </Project>

@@ -5,6 +5,7 @@ using ImageMagick;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -23,10 +24,9 @@ using System.Windows.Media;
 
 namespace ImageViewer.Services
 {
-    public class ImageService : IDisposable
+    public class ImageService : IDisposable, IAsyncDisposable
     {
 
-        // 压缩包缓存限制
         private const int DefaultMaxExtractCacheFiles = 200;
         private const long DefaultMaxExtractCacheBytes = 512L * 1024 * 1024;
 
@@ -66,7 +66,6 @@ namespace ImageViewer.Services
             ".cbr",
         };
 
-
         private static readonly string[] PdfExtensions = { ".pdf" };
 
         private static readonly HashSet<string> PdfExtensionSet = new(PdfExtensions, StringComparer.OrdinalIgnoreCase);
@@ -76,7 +75,6 @@ namespace ImageViewer.Services
 
         public static IReadOnlyList<string> SupportedExtensions { get; } = SupportedExtensionSet.OrderBy(e => e).ToArray();
         public static IReadOnlyList<string> SupportedArchiveExtensions { get; } = ArchiveExtensionSet.OrderBy(e => e).ToArray();
-
 
         private readonly PdfService _pdfService = new();
 
@@ -90,10 +88,9 @@ namespace ImageViewer.Services
                 var combinedPatterns = string.Join(';', new[] { imagePatterns, archivePatterns, pdfPatterns }
                     .Where(p => !string.IsNullOrWhiteSpace(p)));
 
-                return $"所有支持的文件|{combinedPatterns}|图片文件|{imagePatterns}|压缩包|{archivePatterns}|PDF 文档|{pdfPatterns}|所有文件|*.*";
+                return $"所有支援的檔案|{combinedPatterns}|圖片檔案|{imagePatterns}|壓縮包|{archivePatterns}|PDF 文件|{pdfPatterns}|所有檔案|*.*";
             }
         }
-
 
         public static bool IsSupportedPdf(string filePath)
         {
@@ -104,7 +101,6 @@ namespace ImageViewer.Services
         {
             return _pdfService.ScanPdf(pdfPath);
         }
-
 
         public ArchiveLoadStrategy ArchiveLoadStrategy { get; set; } = ArchiveLoadStrategy.Stream;
 
@@ -121,33 +117,35 @@ namespace ImageViewer.Services
 
         public event Action<string>? ArchivePasswordCanceled;
 
-
         private readonly string _archiveExtractSessionRoot =
             Path.Combine(Path.GetTempPath(), "ImageViewer", "ArchiveExtract", Guid.NewGuid().ToString("N"));
 
         private readonly object _archiveExtractCacheLock = new();
         private readonly LinkedList<ExtractCacheItem> _archiveExtractLru = new();
         private readonly Dictionary<string, LinkedListNode<ExtractCacheItem>> _archiveExtractIndex = new(StringComparer.Ordinal);
-        // 当前缓存总大小（字节）
         private long _archiveExtractTotalBytes;
 
-        // 每个压缩包的提取锁（避免重复解压）
         private readonly ConcurrentDictionary<string, object> _archiveExtractLocks = new(StringComparer.Ordinal);
 
-        // 图片缓存和缩略图缓存各自独立加锁，避免缓存字典与 LRU 链表状态不一致。
         private readonly LruCache<string, BitmapSource> _thumbnailCache;
         private readonly LruCache<string, BitmapSource> _imageCache;
 
-        // 加载任务管理（用于取消进行中的加载）
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _loadingTasks = new();
+        private readonly ConcurrentDictionary<string, InFlightImageLoad> _inFlightImageLoads = new(StringComparer.Ordinal);
+        private readonly object _lifetimeLock = new();
+        private readonly CancellationTokenSource _disposeCts = new();
+        private readonly Dictionary<long, TaskCompletionSource<bool>> _activeThumbnailLoads = new();
+        private long _thumbnailLoadSequence;
+        private Task? _disposeTask;
+        private int _disposeState;
 
-        // 并发加载限制
         private readonly SemaphoreSlim _loadSemaphore = new(4);
 
-        // 缓存容量上限
-        private readonly int _maxCacheSize = 20;      // 大图缓存
-        private readonly int _maxThumbnailCacheSize = 100; // 缩略图缓存
+        private readonly int _maxCacheSize = 20;
+        private readonly int _maxThumbnailCacheSize = 100;
         private const long MaxImageCacheBytes = 512L * 1024 * 1024;
+
+        private sealed record InFlightImageLoad(CancellationTokenSource CancellationTokenSource, Task<BitmapSource?> Task);
 
         public ImageService()
         {
@@ -159,20 +157,12 @@ namespace ImageViewer.Services
             _thumbnailCache = new LruCache<string, BitmapSource>(_maxThumbnailCacheSize, StringComparer.Ordinal);
         }
 
-
-        /// <summary>
-        /// 判断文件是否为支持的图片格式
-        /// </summary>
         public static bool IsSupportedImage(string filePath)
         {
             var ext = Path.GetExtension(filePath);
             return !string.IsNullOrWhiteSpace(ext) && SupportedExtensionSet.Contains(ext);
         }
 
-
-        /// <summary>
-        /// 判断文件是否为支持的压缩包格式
-        /// </summary>
         public static bool IsSupportedArchive(string filePath)
         {
             var ext = Path.GetExtension(filePath);
@@ -235,15 +225,10 @@ namespace ImageViewer.Services
             return _archivePasswordCancelled.ContainsKey(archivePath);
         }
 
-
-
         private static bool IsSupportedImageExtension(string extension)
         {
             return !string.IsNullOrWhiteSpace(extension) && SupportedExtensionSet.Contains(extension);
         }
-
-
-
 
         private static bool PreferBitmapImage(string filePath)
         {
@@ -256,18 +241,196 @@ namespace ImageViewer.Services
             return !string.IsNullOrWhiteSpace(extension) && BitmapImageExtensionSet.Contains(extension);
         }
 
+        private readonly record struct DecodeTarget(int? MaxWidth, int BoxWidth, int BoxHeight)
+        {
+            public bool IsBox => BoxWidth > 0 && BoxHeight > 0;
+
+            public static DecodeTarget Width(int? maxWidth) => new(maxWidth, 0, 0);
+
+            public string CacheKeyFor(string baseKey) =>
+                IsBox ? $"{baseKey}_fit{BoxWidth}x{BoxHeight}"
+                : MaxWidth.HasValue ? $"{baseKey}_{MaxWidth}"
+                : baseKey;
+        }
+
+        private sealed record OriginalPixelSize(int Width, int Height);
+
+        private static readonly ConditionalWeakTable<BitmapSource, OriginalPixelSize> ReducedDecodeSizes = new();
+
+        private sealed record StartupPrefetch(string CacheKey, Task<BitmapSource?> Task);
+        private static StartupPrefetch? _startupPrefetch;
+
+        public static void StartStartupPrefetch(string filePath, int boxWidth, int boxHeight)
+        {
+            if (!PreferBitmapImage(filePath))
+            {
+                return;
+            }
+
+            var target = new DecodeTarget(null, boxWidth, boxHeight);
+            var task = Task.Run<BitmapSource?>(() =>
+            {
+                try
+                {
+                    return LoadWithBitmapImage(filePath, target);
+                }
+                catch
+                {
+                    return null;
+                }
+            });
+            _startupPrefetch = new StartupPrefetch(target.CacheKeyFor(filePath), task);
+        }
+
+        private static Task<BitmapSource?>? TakeStartupPrefetch(string cacheKey)
+        {
+            var prefetch = _startupPrefetch;
+            if (prefetch == null || !string.Equals(prefetch.CacheKey, cacheKey, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return Interlocked.CompareExchange(ref _startupPrefetch, null, prefetch) == prefetch
+                ? prefetch.Task
+                : null;
+        }
+
+        public static bool IsReducedDecode(BitmapSource? bitmap)
+        {
+            return bitmap != null && ReducedDecodeSizes.TryGetValue(bitmap, out _);
+        }
+
+        public static (int Width, int Height) GetOriginalPixelSize(BitmapSource bitmap)
+        {
+            return ReducedDecodeSizes.TryGetValue(bitmap, out var size)
+                ? (size.Width, size.Height)
+                : (bitmap.PixelWidth, bitmap.PixelHeight);
+        }
+
+        private static BitmapSource? LoadWithBitmapImage(string filePath, DecodeTarget target)
+        {
+            if (!target.IsBox)
+            {
+                return LoadWithBitmapImage(filePath, target.MaxWidth);
+            }
+
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return LoadWithBitmapImageFit(stream, target);
+        }
+
+        private static BitmapSource? LoadWithBitmapImage(byte[] data, DecodeTarget target)
+        {
+            if (!target.IsBox)
+            {
+                return LoadWithBitmapImage(data, target.MaxWidth);
+            }
+
+            using var stream = new MemoryStream(data, writable: false);
+            return LoadWithBitmapImageFit(stream, target);
+        }
+
+        private static BitmapSource? LoadWithBitmapImageFit(Stream stream, DecodeTarget target)
+        {
+            var decoder = BitmapDecoder.Create(
+                stream,
+                BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.None);
+            var frame = decoder.Frames[0];
+            int originalWidth = frame.PixelWidth;
+            int originalHeight = frame.PixelHeight;
+            double originalDpiX = frame.DpiX;
+            double originalDpiY = frame.DpiY;
+
+            int? decodeWidth = null;
+            if (originalWidth > 0 && originalHeight > 0)
+            {
+                var scale = Math.Min(
+                    (double)target.BoxWidth / originalWidth,
+                    (double)target.BoxHeight / originalHeight);
+                if (scale < 0.9)
+                {
+                    decodeWidth = Math.Max(1, (int)Math.Round(originalWidth * scale));
+                }
+            }
+
+            stream.Position = 0;
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.StreamSource = stream;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            if (decodeWidth.HasValue)
+            {
+                bitmap.DecodePixelWidth = decodeWidth.Value;
+            }
+            bitmap.EndInit();
+            bitmap.Freeze();
+
+            if (!decodeWidth.HasValue || bitmap.PixelWidth >= originalWidth)
+            {
+                return NormalizeDpi(bitmap);
+            }
+
+            var result = StampOriginalDipSize(bitmap, originalWidth, originalHeight, originalDpiX, originalDpiY);
+            ReducedDecodeSizes.AddOrUpdate(result, new OriginalPixelSize(originalWidth, originalHeight));
+            return result;
+        }
+
+        private static BitmapSource StampOriginalDipSize(
+            BitmapSource reduced,
+            int originalWidth,
+            int originalHeight,
+            double originalDpiX,
+            double originalDpiY)
+        {
+            static double Normalize(double dpi) => dpi >= 10 && dpi <= 1000 ? dpi : 96;
+
+            var dipWidth = originalWidth * 96.0 / Normalize(originalDpiX);
+            var dipHeight = originalHeight * 96.0 / Normalize(originalDpiY);
+            var dpiX = reduced.PixelWidth * 96.0 / dipWidth;
+            var dpiY = reduced.PixelHeight * 96.0 / dipHeight;
+
+            if (Math.Abs(reduced.DpiX - dpiX) < 0.01 && Math.Abs(reduced.DpiY - dpiY) < 0.01)
+            {
+                return reduced;
+            }
+
+            BitmapSource source = reduced;
+            if (source.Palette != null || source.Format.BitsPerPixel % 8 != 0)
+            {
+                var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+                converted.Freeze();
+                source = converted;
+            }
+
+            var stride = (source.PixelWidth * source.Format.BitsPerPixel + 7) / 8;
+            var pixels = new byte[stride * source.PixelHeight];
+            source.CopyPixels(pixels, stride, 0);
+
+            var result = BitmapSource.Create(
+                source.PixelWidth,
+                source.PixelHeight,
+                dpiX,
+                dpiY,
+                source.Format,
+                null,
+                pixels,
+                stride);
+            result.Freeze();
+            return result;
+        }
 
         private static BitmapSource? LoadWithBitmapImage(string filePath, int? decodePixelWidth = null)
         {
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.UriSource = new Uri(filePath);
-            bitmap.CacheOption = BitmapCacheOption.OnLoad; // 立即加载到内存
-            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;// 忽略颜色配置文件
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
 
             if (decodePixelWidth.HasValue)
             {
-                bitmap.DecodePixelWidth = decodePixelWidth.Value;// 缩放到指定宽度
+                bitmap.DecodePixelWidth = decodePixelWidth.Value;
             }
 
             bitmap.EndInit();
@@ -275,9 +438,6 @@ namespace ImageViewer.Services
             return NormalizeDpi(bitmap);
         }
 
-
-        /// <summary>
-        /// </summary>
         private static BitmapSource? LoadWithMagickNet(string filePath, int? decodePixelWidth = null)
         {
             using var image = new MagickImage(filePath);
@@ -285,7 +445,7 @@ namespace ImageViewer.Services
 
             if (decodePixelWidth.HasValue && decodePixelWidth.Value > 0)
             {
-                image.Resize((uint)decodePixelWidth.Value, 0);// 等比缩放
+                image.Resize((uint)decodePixelWidth.Value, 0);
             }
 
             var bitmapSource = image.ToBitmapSource();
@@ -293,10 +453,6 @@ namespace ImageViewer.Services
             return NormalizeDpi(bitmapSource);
         }
 
-
-        /// <summary>
-        /// 从字节数组加载（用于压缩包内的图片）
-        /// </summary>
         private static BitmapSource? LoadWithBitmapImage(byte[] data, int? decodePixelWidth = null)
         {
             using var stream = new MemoryStream(data, writable: false);
@@ -380,6 +536,37 @@ namespace ImageViewer.Services
             }
 
             return true;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Ticks, int Width, int Height)> DimensionCache =
+            new(StringComparer.OrdinalIgnoreCase);
+        private const int MaxDimensionCacheEntries = 200_000;
+
+        public static bool TryReadImageDimensions(ImageInfo imageInfo, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (imageInfo.SourceKind != ImageSourceKind.File || string.IsNullOrEmpty(imageInfo.FilePath))
+            {
+                return false;
+            }
+
+            var ticks = imageInfo.DateModified.Ticks;
+            if (DimensionCache.TryGetValue(imageInfo.FilePath, out var cached) && cached.Ticks == ticks)
+            {
+                width = cached.Width;
+                height = cached.Height;
+                return width > 0 && height > 0;
+            }
+
+            var ok = TryGetImageDimensions(imageInfo.FilePath, out width, out height);
+            if (DimensionCache.Count >= MaxDimensionCacheEntries)
+            {
+                DimensionCache.Clear();
+            }
+
+            DimensionCache[imageInfo.FilePath] = (ticks, ok ? width : 0, ok ? height : 0);
+            return ok;
         }
 
         private static bool TryGetImageDimensions(string filePath, out int width, out int height)
@@ -842,7 +1029,6 @@ namespace ImageViewer.Services
         {
             var parts = DecodeRationalArray(value);
 
-
             if (parts == null || parts.Length < 3)
             {
 
@@ -924,7 +1110,6 @@ namespace ImageViewer.Services
             }
         }
 
-
         private static string? NormalizeString(string? value)
         {
             if (string.IsNullOrWhiteSpace(value))
@@ -1000,15 +1185,26 @@ namespace ImageViewer.Services
             return null;
         }
 
-        private static ImageInfo CreateImageInfoFromFileInfo(string filePath, FileInfo fileInfo)
+        private static ImageInfo CreateImageInfoFromFileInfo(
+            string filePath,
+            FileInfo fileInfo,
+            bool readDimensions = false)
         {
-            return new ImageInfo
+            var imageInfo = new ImageInfo
             {
                 FilePath = filePath,
                 SourceKind = ImageSourceKind.File,
                 FileSize = fileInfo.Exists ? fileInfo.Length : 0,
                 DateModified = fileInfo.Exists ? fileInfo.LastWriteTime : DateTime.MinValue
             };
+
+            if (readDimensions && TryGetImageDimensions(filePath, out var width, out var height))
+            {
+                imageInfo.Width = width;
+                imageInfo.Height = height;
+            }
+
+            return imageInfo;
         }
 
         public bool PassesFolderFilters(string filePath, ImageFilterOptions options, out FileInfo? fileInfo)
@@ -1058,15 +1254,10 @@ namespace ImageViewer.Services
             return true;
         }
 
-
-        /// <summary>
-        /// 从流读取所有字节
-        /// </summary>
         private static byte[] ReadAllBytes(Stream stream, long? expectedSize = null)
         {
             if (expectedSize is > 0 and <= int.MaxValue)
             {
-                // 预分配大小以提高性能
                 using var ms = new MemoryStream((int)expectedSize.Value);
                 stream.CopyTo(ms);
                 return ms.ToArray();
@@ -1077,10 +1268,6 @@ namespace ImageViewer.Services
             return result.ToArray();
         }
 
-
-
-        /// <summary>
-        /// </summary>
         private static byte[] ReadZipEntryBytes(string archivePath, string entryPath, long? expectedSize = null)
         {
             using var archiveStream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -1089,16 +1276,13 @@ namespace ImageViewer.Services
             var entry = archive.GetEntry(entryPath);
             if (entry == null)
             {
-                throw new FileNotFoundException($"压缩包中找不到条目: {entryPath}", archivePath);
+                throw new FileNotFoundException($"壓縮包中找不到條目: {entryPath}", archivePath);
             }
 
             using var entryStream = entry.Open();
             return ReadAllBytes(entryStream, expectedSize ?? entry.Length);
         }
 
-
-        /// <summary>
-        /// </summary>
         private static void ExtractZipEntryToFile(string archivePath, string entryPath, string destinationPath)
         {
             using var archiveStream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -1107,7 +1291,7 @@ namespace ImageViewer.Services
             var entry = archive.GetEntry(entryPath);
             if (entry == null)
             {
-                throw new FileNotFoundException($"压缩包中找不到条目: {entryPath}", archivePath);
+                throw new FileNotFoundException($"壓縮包中找不到條目: {entryPath}", archivePath);
             }
 
             using var entryStream = entry.Open();
@@ -1315,7 +1499,7 @@ namespace ImageViewer.Services
 
             if (entry == null)
             {
-                throw new FileNotFoundException($"压缩包中找不到条目: {entryPath}");
+                throw new FileNotFoundException($"壓縮包中找不到條目: {entryPath}");
             }
 
             return entry;
@@ -1325,7 +1509,7 @@ namespace ImageViewer.Services
         {
             if (_archivePasswordCancelled.ContainsKey(archivePath))
             {
-                throw new OperationCanceledException("已取消输入密码。");
+                throw new OperationCanceledException("已取消輸入密碼。");
             }
 
             var ext = GetArchiveExtension(archivePath);
@@ -1344,25 +1528,25 @@ namespace ImageViewer.Services
                 }
                 catch (Exception ex) when ((password == null && isRar) || LooksLikePasswordRelatedFailure(ex))
                 {
-                    var message = password == null ? "请输入压缩包密码：" : "密码错误或无法解密，请重试：";
+                    var message = password == null ? "請輸入壓縮包密碼：" : "密碼錯誤或無法解密，請重試：";
                     var newPassword = GetOrPromptArchivePassword(archivePath, message, password, forceNewPassword: password != null);
                     if (newPassword == null)
                     {
-                        throw new OperationCanceledException("已取消输入密码。", ex);
+                        throw new OperationCanceledException("已取消輸入密碼。", ex);
                     }
 
                     password = newPassword;
                 }
             }
 
-            throw new InvalidOperationException("无法解密压缩包内容：已多次尝试密码仍失败。");
+            throw new InvalidOperationException("無法解密壓縮包內容：已多次嘗試密碼仍失敗。");
         }
 
         private void ExtractArchiveEntryToFileWithSharpCompress(string archivePath, string entryPath, string destinationPath)
         {
             if (_archivePasswordCancelled.ContainsKey(archivePath))
             {
-                throw new OperationCanceledException("已取消输入密码。");
+                throw new OperationCanceledException("已取消輸入密碼。");
             }
 
             var ext = GetArchiveExtension(archivePath);
@@ -1383,18 +1567,18 @@ namespace ImageViewer.Services
                 }
                 catch (Exception ex) when ((password == null && isRar) || LooksLikePasswordRelatedFailure(ex))
                 {
-                    var message = password == null ? "请输入压缩包密码：" : "密码错误或无法解密，请重试：";
+                    var message = password == null ? "請輸入壓縮包密碼：" : "密碼錯誤或無法解密，請重試：";
                     var newPassword = GetOrPromptArchivePassword(archivePath, message, password, forceNewPassword: password != null);
                     if (newPassword == null)
                     {
-                        throw new OperationCanceledException("已取消输入密码。", ex);
+                        throw new OperationCanceledException("已取消輸入密碼。", ex);
                     }
 
                     password = newPassword;
                 }
             }
 
-            throw new InvalidOperationException("无法解密压缩包内容：已多次尝试密码仍失败。");
+            throw new InvalidOperationException("無法解密壓縮包內容：已多次嘗試密碼仍失敗。");
         }
 
         private static string StableHash(string value)
@@ -1425,7 +1609,7 @@ namespace ImageViewer.Services
             var entryPath = imageInfo.ArchiveEntryPath;
             if (string.IsNullOrWhiteSpace(archivePath) || string.IsNullOrWhiteSpace(entryPath))
             {
-                throw new InvalidOperationException("压缩包图片缺少 ArchivePath/ArchiveEntryPath 信息。");
+                throw new InvalidOperationException("壓縮包圖片缺少 ArchivePath/ArchiveEntryPath 資訊。");
             }
 
             var cacheKey = imageInfo.CacheKey;
@@ -1489,7 +1673,6 @@ namespace ImageViewer.Services
                 {
                 }
 
-
                 TouchExtractCache(cacheKey, extractedPath, actualSize);
 
                 EvictExtractCacheIfNeeded();
@@ -1509,7 +1692,6 @@ namespace ImageViewer.Services
 
                     _archiveExtractLru.Remove(existing);
                     _archiveExtractLru.AddFirst(existing);
-
 
                     return;
                 }
@@ -1554,9 +1736,6 @@ namespace ImageViewer.Services
                 }
             }
         }
-        /// <summary>
-        /// 清除压缩包解压缓存
-        /// </summary>
         private void ClearExtractCache()
         {
             lock (_archiveExtractCacheLock)
@@ -1591,24 +1770,31 @@ namespace ImageViewer.Services
             }
         }
 
-
-        // 核心加载逻辑
-        private BitmapSource? LoadBitmap(ImageInfo imageInfo, int? decodePixelWidth)
+        private BitmapSource? LoadBitmap(
+            ImageInfo imageInfo,
+            int? decodePixelWidth,
+            PdfRenderPriority pdfPriority = PdfRenderPriority.Normal,
+            CancellationToken cancellationToken = default)
         {
+            return LoadBitmap(imageInfo, DecodeTarget.Width(decodePixelWidth));
+        }
+
+        private BitmapSource? LoadBitmap(ImageInfo imageInfo, DecodeTarget target)
+        {
+            int? decodePixelWidth = target.MaxWidth;
 
             if (imageInfo.SourceKind == ImageSourceKind.PdfPage)
             {
-                return _pdfService.RenderPage(imageInfo, decodePixelWidth);
+                throw new InvalidOperationException("PDF 頁面必須通過非同步載入路徑渲染。");
             }
-
 
             if (imageInfo.SourceKind == ImageSourceKind.ZipEntry)
             {
                 return ArchiveLoadStrategy switch
                 {
-                    ArchiveLoadStrategy.Stream => LoadBitmapFromZipEntryStream(imageInfo, decodePixelWidth),
-                    ArchiveLoadStrategy.TempExtractLru => LoadBitmapFromZipEntryTempExtractLru(imageInfo, decodePixelWidth),
-                    _ => LoadBitmapFromZipEntryStream(imageInfo, decodePixelWidth)
+                    ArchiveLoadStrategy.Stream => LoadBitmapFromZipEntryStream(imageInfo, target),
+                    ArchiveLoadStrategy.TempExtractLru => LoadBitmapFromZipEntryTempExtractLru(imageInfo, target),
+                    _ => LoadBitmapFromZipEntryStream(imageInfo, target)
                 };
             }
 
@@ -1618,7 +1804,7 @@ namespace ImageViewer.Services
             {
                 try
                 {
-                    return LoadWithBitmapImage(filePath, decodePixelWidth);
+                    return LoadWithBitmapImage(filePath, target);
                 }
                 catch (Exception bitmapEx)
                 {
@@ -1629,7 +1815,7 @@ namespace ImageViewer.Services
                     catch (Exception magickEx)
                     {
                         throw new InvalidOperationException(
-                            $"BitmapImage 解码失败: {bitmapEx.Message}; Magick.NET 解码失败: {magickEx.Message}",
+                            $"BitmapImage 解碼失敗: {bitmapEx.Message}; Magick.NET 解碼失敗: {magickEx.Message}",
                             magickEx);
                     }
                 }
@@ -1638,15 +1824,14 @@ namespace ImageViewer.Services
             return LoadWithMagickNet(filePath, decodePixelWidth);
         }
 
-
-        // 从压缩包流加载图片
-        private BitmapSource? LoadBitmapFromZipEntryStream(ImageInfo imageInfo, int? decodePixelWidth)
+        private BitmapSource? LoadBitmapFromZipEntryStream(ImageInfo imageInfo, DecodeTarget target)
         {
+            var decodePixelWidth = target.MaxWidth;
             var archivePath = imageInfo.ArchivePath;
             var entryPath = imageInfo.ArchiveEntryPath;
             if (string.IsNullOrWhiteSpace(archivePath) || string.IsNullOrWhiteSpace(entryPath))
             {
-                throw new InvalidOperationException("压缩包图片缺少 ArchivePath/ArchiveEntryPath 信息。");
+                throw new InvalidOperationException("壓縮包圖片缺少 ArchivePath/ArchiveEntryPath 資訊。");
             }
 
             var bytes = ReadArchiveEntryBytes(archivePath, entryPath, imageInfo.FileSize);
@@ -1656,7 +1841,7 @@ namespace ImageViewer.Services
             {
                 try
                 {
-                    bitmap = LoadWithBitmapImage(bytes, decodePixelWidth);
+                    bitmap = LoadWithBitmapImage(bytes, target);
                 }
                 catch (Exception bitmapEx)
                 {
@@ -1667,7 +1852,7 @@ namespace ImageViewer.Services
                     catch (Exception magickEx)
                     {
                         throw new InvalidOperationException(
-                            $"BitmapImage 解码失败: {bitmapEx.Message}; Magick.NET 解码失败: {magickEx.Message}",
+                            $"BitmapImage 解碼失敗: {bitmapEx.Message}; Magick.NET 解碼失敗: {magickEx.Message}",
                             magickEx);
                     }
                 }
@@ -1680,16 +1865,16 @@ namespace ImageViewer.Services
             return bitmap;
         }
 
-
-        private BitmapSource? LoadBitmapFromZipEntryTempExtractLru(ImageInfo imageInfo, int? decodePixelWidth)
+        private BitmapSource? LoadBitmapFromZipEntryTempExtractLru(ImageInfo imageInfo, DecodeTarget target)
         {
+            var decodePixelWidth = target.MaxWidth;
             var extractedPath = EnsureZipEntryExtractedToTemp(imageInfo);
 
             if (PreferBitmapImage(extractedPath))
             {
                 try
                 {
-                    return LoadWithBitmapImage(extractedPath, decodePixelWidth);
+                    return LoadWithBitmapImage(extractedPath, target);
                 }
                 catch (Exception bitmapEx)
                 {
@@ -1700,7 +1885,7 @@ namespace ImageViewer.Services
                     catch (Exception magickEx)
                     {
                         throw new InvalidOperationException(
-                            $"BitmapImage 解码失败: {bitmapEx.Message}; Magick.NET 解码失败: {magickEx.Message}",
+                            $"BitmapImage 解碼失敗: {bitmapEx.Message}; Magick.NET 解碼失敗: {magickEx.Message}",
                             magickEx);
                     }
                 }
@@ -1708,8 +1893,6 @@ namespace ImageViewer.Services
 
             return LoadWithMagickNet(extractedPath, decodePixelWidth);
         }
-
-
 
         public IEnumerable<ImageInfo> ScanFolder(string folderPath)
         {
@@ -1746,9 +1929,11 @@ namespace ImageViewer.Services
                     continue;
                 }
 
-                var info = fileInfo != null
-                    ? CreateImageInfoFromFileInfo(item.File, fileInfo)
-                    : ImageInfo.FromFile(item.File);
+                fileInfo ??= new FileInfo(item.File);
+                var info = CreateImageInfoFromFileInfo(
+                    item.File,
+                    fileInfo,
+                    readDimensions: filterOptions?.ShouldCheckDimensions == true);
                 info.RelativePath = item.SortKey;
                 yield return info;
             }
@@ -1846,9 +2031,6 @@ namespace ImageViewer.Services
             }
         }
 
-
-
-        // 扫描压缩包内的图片
         public IEnumerable<ImageInfo> ScanArchive(string archivePath)
         {
             if (!File.Exists(archivePath) || !IsSupportedArchive(archivePath))
@@ -1902,7 +2084,7 @@ namespace ImageViewer.Services
 
             if (_archivePasswordCancelled.ContainsKey(archivePath))
             {
-                throw new OperationCanceledException("已取消输入密码。");
+                throw new OperationCanceledException("已取消輸入密碼。");
             }
 
             var ext = GetArchiveExtension(archivePath);
@@ -1941,11 +2123,11 @@ namespace ImageViewer.Services
                         throw;
                     }
 
-                    var message = hasPassword ? "密码错误或无法解密，请重试：" : "请输入压缩包密码：";
+                    var message = hasPassword ? "密碼錯誤或無法解密，請重試：" : "請輸入壓縮包密碼：";
                     var newPassword = GetOrPromptArchivePassword(archivePath, message, password, forceNewPassword: hasPassword);
                     if (newPassword == null)
                     {
-                        throw new OperationCanceledException("已取消输入密码。", ex);
+                        throw new OperationCanceledException("已取消輸入密碼。", ex);
                     }
 
                     password = newPassword;
@@ -1955,20 +2137,82 @@ namespace ImageViewer.Services
             return Array.Empty<ImageInfo>();
         }
 
-
-
         private bool TryGetAndTouchThumbnail(string cacheKey, out BitmapSource? value)
         {
             return _thumbnailCache.TryGetValue(cacheKey, out value);
         }
 
-        // 异步加载缩略图
-        public async Task<BitmapSource?> LoadThumbnailAsync(ImageInfo imageInfo, int size = 120, CancellationToken cancellationToken = default)
+        public Task<BitmapSource?> LoadThumbnailAsync(
+            ImageInfo imageInfo,
+            int size = 120,
+            CancellationToken cancellationToken = default,
+            PdfRenderPriority pdfPriority = PdfRenderPriority.Thumbnail,
+            bool useCache = true)
         {
-            var cacheKey = imageInfo.CacheKey;
+            long operationId;
+            TaskCompletionSource<bool> completion;
+            lock (_lifetimeLock)
+            {
+                if (_disposeState != 0)
+                {
+                    return Task.FromResult<BitmapSource?>(null);
+                }
 
-            // 原子化检查缩略图缓存
-            if (TryGetAndTouchThumbnail(cacheKey, out var cached))
+                operationId = ++_thumbnailLoadSequence;
+                completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _activeThumbnailLoads[operationId] = completion;
+            }
+
+            return LoadThumbnailTrackedAsync(
+                operationId,
+                completion,
+                imageInfo,
+                size,
+                cancellationToken,
+                pdfPriority,
+                useCache);
+        }
+
+        private async Task<BitmapSource?> LoadThumbnailTrackedAsync(
+            long operationId,
+            TaskCompletionSource<bool> completion,
+            ImageInfo imageInfo,
+            int size,
+            CancellationToken cancellationToken,
+            PdfRenderPriority pdfPriority,
+            bool useCache)
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                _disposeCts.Token);
+
+            try
+            {
+                return await LoadThumbnailCoreAsync(imageInfo, size, linkedCts.Token, pdfPriority, useCache);
+            }
+            finally
+            {
+                lock (_lifetimeLock)
+                {
+                    _activeThumbnailLoads.Remove(operationId);
+                }
+                completion.TrySetResult(true);
+            }
+        }
+
+        private async Task<BitmapSource?> LoadThumbnailCoreAsync(
+            ImageInfo imageInfo,
+            int size,
+            CancellationToken cancellationToken,
+            PdfRenderPriority pdfPriority,
+            bool useCache)
+        {
+            var cacheKey = imageInfo.SourceKind == ImageSourceKind.PdfPage
+                ? $"{imageInfo.CacheKey}|thumb={size}"
+                : imageInfo.CacheKey;
+
+            BitmapSource? cached = null;
+            if (useCache && TryGetAndTouchThumbnail(cacheKey, out cached))
             {
                 return cached;
             }
@@ -1983,8 +2227,7 @@ namespace ImageViewer.Services
             }
             try
             {
-                // 第二次检查
-                if (TryGetAndTouchThumbnail(cacheKey, out cached))
+                if (useCache && TryGetAndTouchThumbnail(cacheKey, out cached))
                 {
                     return cached;
                 }
@@ -1992,48 +2235,51 @@ namespace ImageViewer.Services
                 BitmapSource? thumbnail;
                 try
                 {
-                    thumbnail = await Task.Run(() =>
+                    if (imageInfo.SourceKind == ImageSourceKind.PdfPage)
                     {
-                        try
+                        thumbnail = await _pdfService.RenderThumbnailAsync(
+                            imageInfo,
+                            size,
+                            pdfPriority,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        thumbnail = await Task.Run(() =>
                         {
-                            BitmapSource? bitmap;
+                            try
+                            {
+                                var bitmap = LoadBitmap(imageInfo, size);
 
-                            if (imageInfo.SourceKind == ImageSourceKind.PdfPage)
-                            {
-                                bitmap = _pdfService.RenderThumbnail(imageInfo, size);
-                            }
-                            else
-                            {
-                                bitmap = LoadBitmap(imageInfo, size);
-                            }
+                                if (bitmap == null)
+                                {
+                                    return null;
+                                }
 
-                            if (bitmap == null)
+                                imageInfo.Width = bitmap.PixelWidth;
+                                imageInfo.Height = bitmap.PixelHeight;
+
+                                return bitmap;
+                            }
+                            catch (OperationCanceledException)
                             {
+                                throw;
+                            }
+                            catch (Exception ex)
+                            {
+                                imageInfo.HasError = true;
+                                imageInfo.ErrorMessage = ex.Message;
                                 return null;
                             }
-
-                            imageInfo.Width = bitmap.PixelWidth;
-                            imageInfo.Height = bitmap.PixelHeight;
-                            return bitmap;
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            imageInfo.HasError = true;
-                            imageInfo.ErrorMessage = ex.Message;
-                            return null;
-                        }
-                    }, cancellationToken);
+                        }, cancellationToken);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
                     return null;
                 }
 
-                if (thumbnail != null)
+                if (thumbnail != null && useCache)
                 {
                     AddThumbnailToCache(cacheKey, thumbnail);
                 }
@@ -2046,87 +2292,164 @@ namespace ImageViewer.Services
             }
         }
 
-
-
-   
         private bool TryGetAndTouch(string cacheKey, out BitmapSource? value)
         {
             return _imageCache.TryGetValue(cacheKey, out value);
         }
 
-
-
-        /// <summary>
-        ///异步加载图片
-        /// 
-        /// </summary>
-        public async Task<BitmapSource?> LoadImageAsync(ImageInfo imageInfo, int? maxSize = null, CancellationToken cancellationToken = default)
+        public Task<BitmapSource?> LoadImageAsync(
+            ImageInfo imageInfo,
+            int? maxSize = null,
+            CancellationToken cancellationToken = default,
+            PdfRenderPriority pdfPriority = PdfRenderPriority.Normal)
         {
-            var baseKey = imageInfo.CacheKey;
-            var cacheKey = maxSize.HasValue ? $"{baseKey}_{maxSize}" : baseKey;
+            return LoadImageAsync(imageInfo, DecodeTarget.Width(maxSize), cancellationToken, pdfPriority);
+        }
 
+        public Task<BitmapSource?> LoadImageFitAsync(
+            ImageInfo imageInfo,
+            int boxWidth,
+            int boxHeight,
+            CancellationToken cancellationToken = default)
+        {
+            return LoadImageAsync(
+                imageInfo,
+                new DecodeTarget(null, boxWidth, boxHeight),
+                cancellationToken,
+                PdfRenderPriority.Normal);
+        }
 
-            // 第一次检查：原子化操作
+        private async Task<BitmapSource?> LoadImageAsync(
+            ImageInfo imageInfo,
+            DecodeTarget target,
+            CancellationToken cancellationToken,
+            PdfRenderPriority pdfPriority)
+        {
+            var cacheKey = target.CacheKeyFor(imageInfo.CacheKey);
+
+            if (TakeStartupPrefetch(cacheKey) is { } prefetched)
+            {
+                var bitmap = await prefetched;
+                if (bitmap != null)
+                {
+                    AddToCache(cacheKey, bitmap);
+                    (imageInfo.Width, imageInfo.Height) = GetOriginalPixelSize(bitmap);
+                    return bitmap;
+                }
+            }
+
             if (TryGetAndTouch(cacheKey, out var cached))
             {
                 return cached;
             }
 
-            var cts = new CancellationTokenSource();
-            var loadingTaskKey = RegisterLoadingTask(cacheKey, cts);
+            InFlightImageLoad load;
+            lock (_lifetimeLock)
+            {
+                if (_disposeState != 0)
+                {
+                    return null;
+                }
 
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cts.Token);
+                load = _inFlightImageLoads.GetOrAdd(
+                    cacheKey,
+                    _ => CreateInFlightImageLoad(cacheKey, imageInfo, target, pdfPriority));
+            }
+
+            try
+            {
+                return await load.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+        }
+
+        private InFlightImageLoad CreateInFlightImageLoad(
+            string cacheKey,
+            ImageInfo imageInfo,
+            DecodeTarget target,
+            PdfRenderPriority pdfPriority)
+        {
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+            _loadingTasks[cacheKey] = cts;
+            var task = LoadImageCoreAsync(cacheKey, imageInfo, target, pdfPriority, cts);
+            return new InFlightImageLoad(cts, task);
+        }
+
+        private async Task<BitmapSource?> LoadImageCoreAsync(
+            string cacheKey,
+            ImageInfo imageInfo,
+            DecodeTarget target,
+            PdfRenderPriority pdfPriority,
+            CancellationTokenSource cts)
+        {
+            var token = cts.Token;
+            var maxSize = target.MaxWidth;
 
             bool semaphoreAcquired = false;
             try
             {
-                await _loadSemaphore.WaitAsync(linkedCts.Token);
+                await _loadSemaphore.WaitAsync(token);
                 semaphoreAcquired = true;
 
-                // 第二次检查：原子化操作
-                if (TryGetAndTouch(cacheKey, out cached))
+                if (TryGetAndTouch(cacheKey, out var cached))
                 {
                     return cached;
                 }
-
 
                 imageInfo.IsLoading = true;
 
                 BitmapSource? image;
                 try
                 {
-                    image = await Task.Run(() =>
+                    if (imageInfo.SourceKind == ImageSourceKind.PdfPage)
                     {
-                        try
+                        image = await _pdfService.RenderPageAsync(
+                            imageInfo,
+                            maxSize,
+                            pdfPriority,
+                            token);
+                    }
+                    else
+                    {
+                        image = await Task.Run(() =>
                         {
-                            var bitmap = LoadBitmap(imageInfo, maxSize);
-
-                            if (bitmap == null)
+                            try
                             {
+                                token.ThrowIfCancellationRequested();
+                                var bitmap = LoadBitmap(imageInfo, target);
+
+                                if (bitmap == null)
+                                {
+                                    return null;
+                                }
+
+                                token.ThrowIfCancellationRequested();
+                                (imageInfo.Width, imageInfo.Height) = GetOriginalPixelSize(bitmap);
+
+                                return bitmap;
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch (Exception ex)
+                            {
+                                imageInfo.HasError = true;
+                                imageInfo.ErrorMessage = ex.Message;
                                 return null;
                             }
-
-                            imageInfo.Width = bitmap.PixelWidth;
-                            imageInfo.Height = bitmap.PixelHeight;
-                            return bitmap;
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            imageInfo.HasError = true;
-                            imageInfo.ErrorMessage = ex.Message;
-                            return null;
-                        }
-                    }, linkedCts.Token);
+                        }, token);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
                     return null;
                 }
 
+                token.ThrowIfCancellationRequested();
                 if (image != null)
                 {
                     AddToCache(cacheKey, image);
@@ -2141,14 +2464,9 @@ namespace ImageViewer.Services
             finally
             {
                 imageInfo.IsLoading = false;
-                if (_loadingTasks.TryRemove(loadingTaskKey, out var removedCts))
-                {
-                    removedCts.Dispose();
-                }
-                else
-                {
-                    cts.Dispose();
-                }
+                RemoveLoadingTaskIfCurrent(cacheKey, cts);
+                _inFlightImageLoads.TryRemove(cacheKey, out _);
+                cts.Dispose();
 
                 if (semaphoreAcquired)
                 {
@@ -2157,16 +2475,13 @@ namespace ImageViewer.Services
             }
         }
 
-        private string RegisterLoadingTask(string cacheKey, CancellationTokenSource cts)
+        private void RemoveLoadingTaskIfCurrent(string cacheKey, CancellationTokenSource cts)
         {
-            if (_loadingTasks.TryAdd(cacheKey, cts))
+            if (_loadingTasks.TryGetValue(cacheKey, out var current) &&
+                ReferenceEquals(current, cts))
             {
-                return cacheKey;
+                _loadingTasks.TryRemove(cacheKey, out _);
             }
-
-            var uniqueKey = $"{cacheKey}|load={Guid.NewGuid():N}";
-            _loadingTasks[uniqueKey] = cts;
-            return uniqueKey;
         }
 
         public void CancelLoading(string filePath)
@@ -2177,23 +2492,26 @@ namespace ImageViewer.Services
 
             foreach (var key in keys)
             {
+                _inFlightImageLoads.TryRemove(key, out _);
                 if (_loadingTasks.TryRemove(key, out var cts))
                 {
                     cts.Cancel();
-                    cts.Dispose();
                 }
             }
         }
 
-        public void PreloadImages(IEnumerable<ImageInfo> images, CancellationToken cancellationToken = default)
+        public void PreloadImages(
+            IEnumerable<ImageInfo> images,
+            CancellationToken cancellationToken = default,
+            int? maxSize = null,
+            PdfRenderPriority pdfPriority = PdfRenderPriority.Normal)
         {
             foreach (var image in images)
             {
                 if (cancellationToken.IsCancellationRequested) break;
-                _ = LoadImageAsync(image, null, cancellationToken);
+                _ = LoadImageAsync(image, maxSize, cancellationToken, pdfPriority);
             }
         }
-        /// <summary>旋转90度命令</summary>
         public BitmapSource RotateImage(BitmapSource source, double angle)
         {
             var transform = new System.Windows.Media.RotateTransform(angle);
@@ -2202,8 +2520,6 @@ namespace ImageViewer.Services
             return rotated;
         }
 
-
-        // 添加同步加载图片方法
         public BitmapSource? LoadImage(string filePath)
         {
             try
@@ -2224,12 +2540,11 @@ namespace ImageViewer.Services
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"加载图片失败: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"載入圖片失敗: {ex.Message}");
                 return null;
             }
         }
 
-        // 添加同步加载缩略图方法
         public BitmapSource? LoadThumbnail(string filePath, int size = 120)
         {
             if (_thumbnailCache.TryGetValue(filePath, out var cached))
@@ -2266,23 +2581,16 @@ namespace ImageViewer.Services
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"加载缩略图失败: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"載入縮圖失敗: {ex.Message}");
                 return null;
             }
         }
 
-
-        /// <summary>
-        /// 添加图片到缓存
-        /// </summary>
         private void AddToCache(string key, BitmapSource image)
         {
             _imageCache.Set(key, image);
         }
 
-        /// <summary>
-        /// 添加图片到缓存
-        /// </summary>
         private void AddThumbnailToCache(string key, BitmapSource thumbnail)
         {
             _thumbnailCache.Set(key, thumbnail);
@@ -2300,10 +2608,6 @@ namespace ImageViewer.Services
             return Math.Max(1, stride * image.PixelHeight);
         }
 
-
-        /// <summary>
-        /// 从缓存键中提取基础键（移除尺寸标记）
-        /// </summary>
         private static string RemoveLoadingTaskSuffix(string cacheKey)
         {
             var loadingSuffixIndex = cacheKey.IndexOf("|load=", StringComparison.Ordinal);
@@ -2316,10 +2620,6 @@ namespace ImageViewer.Services
             return TryGetImageCacheSuffix(cacheKey, baseKey, out _);
         }
 
-
-        /// <summary>
-        /// 保存旋转后的图片
-        /// </summary>
         public void SaveRotatedImage(string filePath, BitmapSource rotatedImage)
         {
             try
@@ -2344,12 +2644,10 @@ namespace ImageViewer.Services
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"保存图片失败: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"儲存圖片失敗: {ex.Message}");
                 throw;
             }
         }
-
-
 
         private BitmapEncoder GetEncoderForExtension(string extension)
         {
@@ -2364,10 +2662,6 @@ namespace ImageViewer.Services
             };
         }
 
-
-        /// <summary>
-        /// 压缩包解压缓存项记录
-        /// </summary>
         private sealed record ExtractCacheItem(string CacheKey, string FilePath, long SizeBytes);
 
         public void RenameCacheKey(string oldBaseKey, string newBaseKey)
@@ -2423,21 +2717,26 @@ namespace ImageViewer.Services
             }
 
             var sizePart = cacheKey[(baseKey.Length + 1)..];
-            if (string.IsNullOrWhiteSpace(sizePart))
+            if (string.IsNullOrWhiteSpace(sizePart) || !IsCacheSizeSuffix(sizePart))
             {
                 return false;
             }
 
-            foreach (var ch in sizePart)
-            {
-                if (!char.IsDigit(ch))
-                {
-                    return false;
-                }
-            }
-
             suffix = cacheKey[baseKey.Length..];
             return true;
+        }
+
+        private static bool IsCacheSizeSuffix(string sizePart)
+        {
+            if (sizePart.StartsWith("fit", StringComparison.Ordinal))
+            {
+                var dims = sizePart[3..].Split('x');
+                return dims.Length == 2 && dims.All(IsAllDigits);
+            }
+
+            return IsAllDigits(sizePart);
+
+            static bool IsAllDigits(string text) => text.Length > 0 && text.All(char.IsDigit);
         }
 
         public void ClearCache()
@@ -2455,22 +2754,54 @@ namespace ImageViewer.Services
 
         public void Dispose()
         {
-            foreach (var cts in _loadingTasks.Values)
+            _ = DisposeAsync();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            lock (_lifetimeLock)
             {
-                cts.Cancel();
-                cts.Dispose();
+                if (_disposeTask != null)
+                {
+                    return new ValueTask(_disposeTask);
+                }
+
+                _disposeState = 1;
+                _disposeCts.Cancel();
+                foreach (var cts in _loadingTasks.Values)
+                {
+                    cts.Cancel();
+                }
+
+                var activeLoads = _inFlightImageLoads.Values
+                    .Select(load => (Task)load.Task)
+                    .Concat(_activeThumbnailLoads.Values.Select(load => (Task)load.Task))
+                    .ToArray();
+
+                _disposeTask = Task.Run(() => CompleteDisposeAsync(activeLoads));
+                return new ValueTask(_disposeTask);
             }
+        }
+
+        private async Task CompleteDisposeAsync(Task[] activeLoads)
+        {
+            try
+            {
+                await Task.WhenAll(activeLoads).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
             _loadingTasks.Clear();
+            _inFlightImageLoads.Clear();
             _loadSemaphore.Dispose();
 
-            _pdfService.Dispose();
+            await _pdfService.DisposeAsync().ConfigureAwait(false);
+            _disposeCts.Dispose();
             ClearCache();
         }
 
-
-        /// <summary>
-        /// </summary>
-        /// <param name="filePath">文件路径</param>
         public static int GetGifFrameCount(string filePath)
         {
             try
@@ -2488,12 +2819,10 @@ namespace ImageViewer.Services
             }
         }
 
-
         public void ClosePdf(string pdfPath)
         {
             _pdfService.CloseDocument(pdfPath);
         }
-
 
         public static int GetGifFrameCount(byte[] data)
         {
@@ -2507,7 +2836,6 @@ namespace ImageViewer.Services
                 return 1;
             }
         }
-
 
         public static int GetGifFrameCountFromStream(Stream stream)
         {
@@ -2525,7 +2853,6 @@ namespace ImageViewer.Services
             }
         }
 
-
         public static byte[]? LoadGifData(string filePath)
         {
             try
@@ -2538,7 +2865,6 @@ namespace ImageViewer.Services
             }
         }
 
-
         public byte[]? LoadGifDataFromArchive(ImageInfo imageInfo)
         {
             if (imageInfo.SourceKind != ImageSourceKind.ZipEntry)
@@ -2546,7 +2872,6 @@ namespace ImageViewer.Services
 
             try
             {
-                // 复用现有的压缩包读取逻辑
                 return LoadArchiveEntryBytes(imageInfo.ArchivePath!, imageInfo.ArchiveEntryPath!);
             }
             catch
@@ -2555,10 +2880,6 @@ namespace ImageViewer.Services
             }
         }
 
-
-        /// <summary>
-        /// 从压缩包读取条目的原始字节
-        /// </summary>
         private byte[]? LoadArchiveEntryBytes(string archivePath, string entryPath)
         {
             try
@@ -2578,11 +2899,6 @@ namespace ImageViewer.Services
             }
         }
 
-
-        /// <summary>
-        /// 标准化图片DPI - 将异常DPI的图片转换为96 DPI
-        /// 解决某些图片（如DPI=1）在WPF中显示过大的问题
-        /// </summary>
         private static BitmapSource NormalizeDpi(BitmapSource source)
         {
             if (source == null) return source;
@@ -2590,25 +2906,21 @@ namespace ImageViewer.Services
             double dpiX = source.DpiX;
             double dpiY = source.DpiY;
 
-            // DPI正常范围检查（10-1000是合理范围）
             if (dpiX >= 10 && dpiX <= 1000 && dpiY >= 10 && dpiY <= 1000)
                 return source;
 
-            // 需要标准化DPI
             try
             {
                 int width = source.PixelWidth;
                 int height = source.PixelHeight;
 
-                // 转换为统一的像素格式
                 var formattedSource = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
                 formattedSource.Freeze();
 
-                int stride = width * 4; // BGRA32 每像素4字节
+                int stride = width * 4;
                 byte[] pixels = new byte[height * stride];
                 formattedSource.CopyPixels(pixels, stride, 0);
 
-                // 创建96 DPI的新位图
                 var result = BitmapSource.Create(
                     width, height,
                     96, 96,
@@ -2622,20 +2934,11 @@ namespace ImageViewer.Services
             }
             catch
             {
-                // 如果转换失败，返回原图
                 return source;
             }
         }
 
-
     }
-
-
-    #region 自然排序比较器
-
-    /// <summary>
-    /// 自然排序比较器（处理文件名中的数字）
-    /// </summary>
 
     public class NaturalStringComparer : IComparer<string>
     {
@@ -2670,9 +2973,6 @@ namespace ImageViewer.Services
 
             return x.Length.CompareTo(y.Length);
         }
-        /// <summary>
-        /// 从字符串中提取连续的数字
-        /// </summary>
         private static long ExtractNumber(string s, ref int index)
         {
             var start = index;
@@ -2685,8 +2985,5 @@ namespace ImageViewer.Services
             return 0;
         }
 
-        #endregion
     }
 }
-
-

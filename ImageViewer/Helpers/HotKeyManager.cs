@@ -7,11 +7,8 @@ using System.Windows.Interop;
 
 namespace ImageViewer.Helpers
 {
-    /// <summary>
-    /// </summary>
     public class HotKeyManager : IDisposable
     {
-        #region Win32 API
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -27,8 +24,6 @@ namespace ImageViewer.Helpers
 
         private const int WM_HOTKEY = 0x0312;
 
-        #endregion
-
         private readonly Window _window;
         private IntPtr _windowHandle;
         private HwndSource _source;
@@ -39,7 +34,6 @@ namespace ImageViewer.Helpers
         {
             _window = window ?? throw new ArgumentNullException(nameof(window));
 
-            // 窗口加载后初始化
             if (_window.IsLoaded)
             {
                 InitializeHwndSource();
@@ -50,9 +44,6 @@ namespace ImageViewer.Helpers
             }
         }
 
-        /// <summary>
-        /// 初始化窗口句柄和消息钩子
-        /// </summary>
         private void InitializeHwndSource()
         {
             try
@@ -64,21 +55,19 @@ namespace ImageViewer.Helpers
                 {
                     _source = HwndSource.FromHwnd(_windowHandle);
                     _source?.AddHook(HwndHook);
-                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 窗口句柄初始化成功");
+                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 視窗控制代碼初始化成功");
                 }
                 else
                 {
-                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 获取窗口句柄失败");
+                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 獲取視窗控制代碼失敗");
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 初始化错误 - {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 初始化錯誤 - {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// </summary>
         private IntPtr HwndHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == WM_HOTKEY)
@@ -93,30 +82,22 @@ namespace ImageViewer.Helpers
             return IntPtr.Zero;
         }
 
-        /// <summary>
-        /// 注册快捷键
-        /// </summary>
-        /// <param name="key">主键</param>
-        /// <param name="action">触发时执行的操作</param>
         public int RegisterHotKey(ModifierKeys modifiers, Key key, Action action, bool noRepeat = true)
         {
             try
             {
-                // 检查键是否有效
                 if (key == Key.None)
                 {
-                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 跳过注册 - 热键为 None");
+                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 跳過註冊 - 熱鍵為 None");
                     return -1;
                 }
 
-                // 确保窗口句柄可用
                 if (_windowHandle == IntPtr.Zero)
                 {
-                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 窗口句柄不可用");
+                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 視窗控制代碼不可用");
                     return -1;
                 }
 
-                // 转换修饰键
                 uint mod = 0;
                 if (modifiers.HasFlag(ModifierKeys.Alt)) mod |= MOD_ALT;
                 if (modifiers.HasFlag(ModifierKeys.Control)) mod |= MOD_CONTROL;
@@ -124,37 +105,33 @@ namespace ImageViewer.Helpers
                 if (modifiers.HasFlag(ModifierKeys.Windows)) mod |= MOD_WIN;
                 if (noRepeat) mod |= MOD_NOREPEAT;
 
-                // 转换虚拟键码
                 var vk = KeyInterop.VirtualKeyFromKey(key);
 
                 int id = _currentId++;
 
-                // 注册热键
                 if (RegisterHotKey(_windowHandle, id, mod, (uint)vk))
                 {
                     _hotKeyActions[id] = action;
 
                     string keyString = GetKeyString(modifiers, key);
-                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注册成功 - ID: {id}, Key: {keyString}");
+                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 註冊成功 - ID: {id}, Key: {keyString}");
 
                     return id;
                 }
                 else
                 {
                     int error = Marshal.GetLastWin32Error();
-                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注册失败 - 错误码: {error}");
+                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 註冊失敗 - 錯誤碼: {error}");
                     return -1;
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注册异常 - {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 註冊異常 - {ex.Message}");
                 return -1;
             }
         }
 
-        /// <summary>
-        /// </summary>
         public void UnregisterHotKey(int id)
         {
             try
@@ -165,18 +142,15 @@ namespace ImageViewer.Helpers
                 {
                     UnregisterHotKey(_windowHandle, id);
                     _hotKeyActions.Remove(id);
-                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注销快捷键 - ID: {id}");
+                    System.Diagnostics.Debug.WriteLine($"HotKeyManager: 登出快捷鍵 - ID: {id}");
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注销失败 - {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 登出失敗 - {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// 注销所有快捷键
-        /// </summary>
         public void UnregisterAll()
         {
             try
@@ -189,18 +163,15 @@ namespace ImageViewer.Helpers
                         UnregisterHotKey(_windowHandle, id);
                     }
                     _hotKeyActions.Clear();
-                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 已注销所有快捷键");
+                    System.Diagnostics.Debug.WriteLine("HotKeyManager: 已登出所有快捷鍵");
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 注销所有快捷键失败 - {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"HotKeyManager: 登出所有快捷鍵失敗 - {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// 获取快捷键的字符串表示
-        /// </summary>
         private string GetKeyString(ModifierKeys modifiers, Key key)
         {
             var parts = new List<string>();
@@ -215,9 +186,6 @@ namespace ImageViewer.Helpers
             return string.Join("+", parts);
         }
 
-        /// <summary>
-        /// 释放资源
-        /// </summary>
         public void Dispose()
         {
             UnregisterAll();

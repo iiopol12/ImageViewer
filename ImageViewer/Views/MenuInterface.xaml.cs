@@ -9,9 +9,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Win32;
 using ImageViewer.Helpers;
@@ -28,9 +30,7 @@ namespace ImageViewer.Views
         private readonly ImageService _imageService = new();
         private CancellationTokenSource? _favoritesCts;
 
-
-
-        public string WebsiteUrl = "https://www.52pojie.cn/thread-2079875-1-1.html";
+        public string WebsiteUrl = "https://github.com/iiopol12/ImageViewer";
 
         public string AppVersion { get; } = GetAppVersion();
 
@@ -59,7 +59,6 @@ namespace ImageViewer.Views
             }
         }
 
-
         public ObservableCollection<AssociationOption> AssociationOptions { get; } = new();
         public ObservableCollection<AssociationOption> AssociationNormalOptions { get; } = new();
         public ObservableCollection<AssociationOption> AssociationRawOptions { get; } = new();
@@ -76,10 +75,6 @@ namespace ImageViewer.Views
             ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".rw2", ".orf", ".pef", ".srw"
         };
 
-
-
-
-
         public MenuInterface(AppSettings settings)
         {
             InitializeComponent();
@@ -89,13 +84,22 @@ namespace ImageViewer.Views
 
             ConfigureMangaKeyboardScrollStepBounds();
             LoadSettings();
+            LinkSegments();
             InitializeAssociationOptions();
-            ShowPage(MenuPage.Settings);
+            ShowSection("General");
 
             IntervalSlider.ValueChanged += (s, e) => IntervalText.Text = ((int)e.NewValue).ToString();
             PreloadSlider.ValueChanged += (s, e) => PreloadText.Text = ((int)e.NewValue).ToString();
             ThumbnailSlider.ValueChanged += (s, e) => ThumbnailText.Text = ((int)e.NewValue).ToString();
             MangaGapSlider.ValueChanged += (s, e) => MangaGapText.Text = ((int)e.NewValue).ToString();
+            MangaPageWidthSlider.ValueChanged += (s, e) => MangaPageWidthText.Text = FormatMangaPageWidth((int)e.NewValue);
+            SmoothScrollSpeedSlider.ValueChanged += (s, e) => SmoothScrollSpeedText.Text = ((int)e.NewValue).ToString();
+            WaterfallItemSizeSlider.ValueChanged += (s, e) => WaterfallItemSizeText.Text = ((int)e.NewValue).ToString();
+            SharpenStrengthSlider.ValueChanged += (s, e) =>
+            {
+                SharpenStrengthText.Text = $"{(int)e.NewValue}%";
+                UpdateSharpenPreviewStrength();
+            };
             MangaKeyboardScrollStepSlider.ValueChanged += MangaKeyboardScrollStepSlider_ValueChanged;
             MangaKeyboardScrollStepTextBox.LostKeyboardFocus += MangaKeyboardScrollStepTextBox_LostKeyboardFocus;
             MangaKeyboardScrollStepTextBox.PreviewKeyDown += MangaKeyboardScrollStepTextBox_PreviewKeyDown;
@@ -105,6 +109,14 @@ namespace ImageViewer.Views
             MangaDecodeSlider.ValueChanged += (s, e) => MangaDecodeText.Text = ((int)e.NewValue).ToString();
 
             ShowFavoriteFoldersTab();
+            _initializing = false;
+        }
+
+        private static string FormatMangaPageWidth(int percent)
+        {
+            return percent >= 100
+                ? $"100% · {Application.Current.TryFindResource("Settings_MangaPageWidthFit") as string ?? "Fit"}"
+                : $"{percent}%";
         }
 
         private void ConfigureMangaKeyboardScrollStepBounds()
@@ -120,6 +132,26 @@ namespace ImageViewer.Views
             Associations
         }
 
+        private MenuPage _currentPage = MenuPage.Settings;
+        private string _currentSection = "General";
+        private bool _initializing = true;
+
+        private static readonly (string Key, string TitleKey)[] SectionDefinitions =
+        {
+            ("General", "Nav_General"),
+            ("Display", "Nav_Display"),
+            ("Browse", "Nav_Browse"),
+            ("Manga", "Nav_Manga"),
+            ("Slideshow", "Nav_Slideshow"),
+            ("Performance", "Nav_Performance"),
+            ("Filter", "Nav_Filter"),
+            ("Share", "Nav_Share"),
+            ("About", "Nav_About")
+        };
+
+        private IEnumerable<FrameworkElement> SectionPanels() =>
+            SettingsSectionsHost.Children.OfType<FrameworkElement>();
+
         private void ShowPage(MenuPage page)
         {
             if (SettingsPage == null || FavoritesPage == null || AssociationsPage == null)
@@ -127,85 +159,144 @@ namespace ImageViewer.Views
                 return;
             }
 
-            // 切换页面可见性
+            _currentPage = page;
             SettingsPage.Visibility = page == MenuPage.Settings ? Visibility.Visible : Visibility.Collapsed;
             FavoritesPage.Visibility = page == MenuPage.Favorites ? Visibility.Visible : Visibility.Collapsed;
             AssociationsPage.Visibility = page == MenuPage.Associations ? Visibility.Visible : Visibility.Collapsed;
+            PageHeader.Visibility = page == MenuPage.Settings ? Visibility.Visible : Visibility.Collapsed;
 
-            // 更新图标颜色
-            UpdateIconColors(page);
-
-            // 更新标题栏文字
-            UpdatePageTitle(page);
+            UpdateNavSelection();
+            UpdatePageTitle();
         }
 
-        // 更新标题栏文字
-        private void UpdatePageTitle(MenuPage page)
+        private void ShowSection(string key)
         {
-            switch (page)
+            _currentSection = key;
+            foreach (var panel in SectionPanels())
             {
-                case MenuPage.Settings:
-                    PageTitleText.Text = LanguageManager.GetString("Page_GeneralSettings");
-                    break;
+                panel.Visibility = Equals(panel.Tag, key) ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            SettingsScroll?.ScrollToTop();
+            ShowPage(MenuPage.Settings);
+        }
+
+        private void MangaSmoothScrollLink_Click(object sender, RoutedEventArgs e)
+        {
+            ShowSection("Browse");
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                SmoothScrollRowHighlight.BringIntoView();
+
+                var accent = Application.Current.TryFindResource("AccentColor") is Color color
+                    ? color
+                    : Color.FromRgb(0x3B, 0x82, 0xF6);
+                var brush = new SolidColorBrush(Color.FromArgb(0, accent.R, accent.G, accent.B));
+                SmoothScrollRowHighlight.Background = brush;
+                var flash = new System.Windows.Media.Animation.ColorAnimationUsingKeyFrames
+                {
+                    Duration = TimeSpan.FromMilliseconds(1600)
+                };
+                var on = Color.FromArgb(0x40, accent.R, accent.G, accent.B);
+                var off = Color.FromArgb(0, accent.R, accent.G, accent.B);
+                flash.KeyFrames.Add(new System.Windows.Media.Animation.LinearColorKeyFrame(on, TimeSpan.FromMilliseconds(150)));
+                flash.KeyFrames.Add(new System.Windows.Media.Animation.LinearColorKeyFrame(on, TimeSpan.FromMilliseconds(700)));
+                flash.KeyFrames.Add(new System.Windows.Media.Animation.LinearColorKeyFrame(off, TimeSpan.FromMilliseconds(1600)));
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, flash);
+            }));
+        }
+
+        private void UpdateNavSelection()
+        {
+            var key = _currentPage switch
+            {
+                MenuPage.Favorites => "Favorites",
+                MenuPage.Associations => "Associations",
+                _ => _currentSection
+            };
+
+            foreach (var nav in new[] { NavGeneral, NavDisplay, NavBrowse, NavManga, NavSlideshow, NavPerformance,
+                                        NavFilter, NavShare, NavAbout, NavFavorites, NavAssociations })
+            {
+                nav.IsChecked = Equals(nav.Tag, key);
+            }
+        }
+
+        private void UpdatePageTitle()
+        {
+            string titleKey;
+            switch (_currentPage)
+            {
                 case MenuPage.Favorites:
-                    PageTitleText.Text = LanguageManager.GetString("Page_Favorites");
+                    titleKey = "Nav_FavoriteFolders";
+                    PageSubtitleText.SetResourceReference(TextBlock.TextProperty, "Favorites_PageHint");
+                    PageSubtitleText.Visibility = Visibility.Visible;
                     break;
                 case MenuPage.Associations:
-                    PageTitleText.Text = LanguageManager.GetString("Page_Associations");
+                    titleKey = "Nav_FileAssociations";
+                    PageSubtitleText.SetResourceReference(TextBlock.TextProperty, "Associations_Subtitle");
+                    PageSubtitleText.Visibility = Visibility.Visible;
+                    break;
+                default:
+                    titleKey = SectionDefinitions.FirstOrDefault(s => s.Key == _currentSection).TitleKey ?? "Nav_General";
+                    PageSubtitleText.Visibility = Visibility.Collapsed;
                     break;
             }
+
+            PageTitleText.SetResourceReference(TextBlock.TextProperty, titleKey);
         }
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)
         {
-            // 自动保存设置
             SaveButton_Click(sender, e);
         }
 
-        private static Brush GetThemeBrush(string key, Brush fallback)
+        private void WindowContent_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            if (Application.Current?.Resources[key] is Brush brush)
-            {
-                return brush;
-            }
-
-            return fallback;
+            WindowContent.Clip = new RectangleGeometry(new Rect(e.NewSize), 7, 7);
         }
-        private void UpdateIconColors(MenuPage activePage)
+
+        private void Banner_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            var inactiveBrush = GetThemeBrush("ForegroundBrush", Brushes.Black);
-            var activeBrush = GetThemeBrush("PrimaryBrush", Brushes.DeepSkyBlue);
-
-            // 重置所有图标为基础颜色
-            SettingsIcon.Fill = inactiveBrush;
-            FavoritesIcon.Fill = inactiveBrush;
-            AssociationsIcon.Fill = inactiveBrush;
-
-            // 将当前激活页面的图标设置为蓝色
-            switch (activePage)
+            if (sender is FrameworkElement element)
             {
-                case MenuPage.Settings:
-                    SettingsIcon.Fill = activeBrush;
-                    break;
-                case MenuPage.Favorites:
-                    FavoritesIcon.Fill = activeBrush;
-                    break;
-                case MenuPage.Associations:
-                    AssociationsIcon.Fill = activeBrush;
-                    break;
+                element.Clip = new RectangleGeometry(new Rect(e.NewSize), 12, 12);
             }
         }
 
-        private void SettingsNavButton_Click(object sender, RoutedEventArgs e)
+        private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            ShowPage(MenuPage.Settings);
+            if (e.ButtonState == MouseButtonState.Pressed)
+            {
+                try
+                {
+                    DragMove();
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
         }
 
-        private void FavoritesNavButton_Click(object sender, RoutedEventArgs e)
+        private void NavItem_Click(object sender, RoutedEventArgs e)
         {
-            ShowPage(MenuPage.Favorites);
-            ShowFavoriteFoldersTab();
-            _ = RefreshFavoritesAsync();
+            if (sender is not FrameworkElement { Tag: string key })
+            {
+                return;
+            }
+
+            switch (key)
+            {
+                case "Favorites":
+                    OpenFavoritesPage();
+                    break;
+                case "Associations":
+                    ShowPage(MenuPage.Associations);
+                    break;
+                default:
+                    ShowSection(key);
+                    break;
+            }
         }
 
         public void OpenFavoritesPage()
@@ -215,9 +306,443 @@ namespace ImageViewer.Views
             _ = RefreshFavoritesAsync();
         }
 
-        private void AssociationsNavButton_Click(object sender, RoutedEventArgs e)
+        private void SettingsSearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            ShowPage(MenuPage.Associations);
+            RunSettingsSearch(SettingsSearchBox.Text);
+        }
+
+        private void SettingsSearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && SettingsSearchBox.Text.Length > 0)
+            {
+                SettingsSearchBox.Clear();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                RunSettingsSearch(SettingsSearchBox.Text);
+                e.Handled = true;
+            }
+        }
+
+        private void RunSettingsSearch(string? text)
+        {
+            var query = text?.Trim();
+            if (string.IsNullOrEmpty(query))
+            {
+                return;
+            }
+
+            foreach (var (key, titleKey) in SectionDefinitions)
+            {
+                if (LanguageManager.GetString(titleKey).Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowSection(key);
+                    return;
+                }
+            }
+
+            if (LanguageManager.GetString("Nav_FavoriteFolders").Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                OpenFavoritesPage();
+                return;
+            }
+
+            if (LanguageManager.GetString("Nav_FileAssociations").Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowPage(MenuPage.Associations);
+                return;
+            }
+
+            foreach (var panel in SectionPanels())
+            {
+                var match = FindTextMatch(panel, query);
+                if (match == null)
+                {
+                    continue;
+                }
+
+                ShowSection((string)panel.Tag);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var row = FindRowContainer(match);
+                    row.BringIntoView();
+                }), DispatcherPriority.Loaded);
+                return;
+            }
+        }
+
+        private static TextBlock? FindTextMatch(DependencyObject root, string query)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(root))
+            {
+                if (child is UIElement { Visibility: not Visibility.Visible })
+                {
+                    continue;
+                }
+
+                if (child is TextBlock textBlock && textBlock.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    return textBlock;
+                }
+
+                if (child is DependencyObject dependencyObject && FindTextMatch(dependencyObject, query) is { } found)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static FrameworkElement FindRowContainer(FrameworkElement element)
+        {
+            DependencyObject? current = element;
+            while (current != null)
+            {
+                if (current is DockPanel row)
+                {
+                    return row;
+                }
+
+                current = LogicalTreeHelper.GetParent(current);
+            }
+
+            return element;
+        }
+
+        private static void LinkSegment(Panel segment, ComboBox combo, Action<object?>? onUserChanged = null)
+        {
+            var radios = segment.Children.OfType<RadioButton>().ToList();
+            var syncing = false;
+
+            void SyncFromCombo()
+            {
+                var tag = (combo.SelectedItem as ComboBoxItem)?.Tag;
+                syncing = true;
+                foreach (var radio in radios)
+                {
+                    radio.IsChecked = Equals(radio.Tag, tag);
+                }
+                syncing = false;
+            }
+
+            foreach (var radio in radios)
+            {
+                radio.Checked += (_, _) =>
+                {
+                    if (syncing)
+                    {
+                        return;
+                    }
+
+                    foreach (ComboBoxItem item in combo.Items)
+                    {
+                        if (Equals(item.Tag, radio.Tag))
+                        {
+                            combo.SelectedItem = item;
+                            break;
+                        }
+                    }
+
+                    onUserChanged?.Invoke(radio.Tag);
+                };
+            }
+
+            combo.SelectionChanged += (_, _) => SyncFromCombo();
+            SyncFromCombo();
+        }
+
+        private void LinkSegments()
+        {
+            LinkSegment(ThemeSwatchPanel, ThemeComboBox, tag =>
+            {
+                if (!_initializing && tag is AppTheme theme)
+                {
+                    ThemeManager.Apply(theme);
+                }
+            });
+            LinkSegment(ViewModeSegment, ViewModeComboBox);
+            LinkSegment(SharpenScopeSegment, SharpenScopeComboBox);
+            LinkSegment(WaterfallLayoutSegment, WaterfallLayoutComboBox);
+            LinkSegment(FavoriteSortSegment, FavoriteFolderSortComboBox);
+        }
+
+        private BitmapSource? _sharpenPreviewSource;
+        private BitmapSource? _sharpenSampleBitmap;
+        private Effects.SharpenEffect? _sharpenPreviewEffect;
+        private double _sharpenPreviewSplit = 0.5;
+        private double _sharpenPreviewZoom = 2.0;
+        private bool _isDraggingSharpenSplit;
+
+        public void SetSharpenPreviewSource(BitmapSource? source)
+        {
+            _sharpenPreviewSource = source;
+            UpdateSharpenPreviewImage();
+        }
+
+        private void SharpenPreviewHost_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            SharpenPreviewHost.Clip = new RectangleGeometry(new Rect(e.NewSize), 6, 6);
+            UpdateSharpenPreviewImage();
+        }
+
+        private void SharpenPreviewZoom_Checked(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: string tag } &&
+                double.TryParse(tag, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var zoom))
+            {
+                _sharpenPreviewZoom = zoom;
+                UpdateSharpenPreviewImage();
+            }
+        }
+
+        private void SharpenPreviewHost_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _isDraggingSharpenSplit = SharpenPreviewHost.CaptureMouse();
+            UpdateSharpenSplitFromMouse(e);
+            e.Handled = true;
+        }
+
+        private void SharpenPreviewHost_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_isDraggingSharpenSplit && e.LeftButton == MouseButtonState.Pressed)
+            {
+                UpdateSharpenSplitFromMouse(e);
+            }
+        }
+
+        private void SharpenPreviewHost_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_isDraggingSharpenSplit)
+            {
+                _isDraggingSharpenSplit = false;
+                SharpenPreviewHost.ReleaseMouseCapture();
+            }
+        }
+
+        private void UpdateSharpenSplitFromMouse(MouseEventArgs e)
+        {
+            var width = SharpenPreviewHost.ActualWidth;
+            if (width <= 0)
+            {
+                return;
+            }
+
+            _sharpenPreviewSplit = Math.Clamp(e.GetPosition(SharpenPreviewHost).X / width, 0.0, 1.0);
+            UpdateSharpenSplit();
+        }
+
+        private void UpdateSharpenSplit()
+        {
+            var width = SharpenPreviewHost.ActualWidth;
+            var height = SharpenPreviewHost.ActualHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return;
+            }
+
+            var x = Math.Round(width * _sharpenPreviewSplit);
+            SharpenPreviewSharpenedLayer.Clip = new RectangleGeometry(new Rect(x, 0, Math.Max(0, width - x), height));
+            SharpenPreviewDivider.Margin = new Thickness(x - 1, 0, 0, 0);
+            SharpenPreviewGrip.Margin = new Thickness(x - 16, 0, 0, 0);
+        }
+
+        private void UpdateSharpenPreviewImage()
+        {
+            if (SharpenPreviewPanel == null)
+            {
+                return;
+            }
+
+            if (!Effects.SharpenEffect.IsAvailable)
+            {
+                SharpenPreviewPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var width = SharpenPreviewHost.ActualWidth;
+            var height = SharpenPreviewHost.ActualHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return;
+            }
+
+            var source = _sharpenPreviewSource;
+            if (source == null || source.PixelWidth <= 0 || source.PixelHeight <= 0)
+            {
+                source = _sharpenSampleBitmap ??= CreateSharpenSampleBitmap();
+            }
+
+            var dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var zoom = _sharpenPreviewZoom;
+            var cropWidth = (int)Math.Min(source.PixelWidth, Math.Ceiling(width * dpiScale / zoom));
+            var cropHeight = (int)Math.Min(source.PixelHeight, Math.Ceiling(height * dpiScale / zoom));
+            if (cropWidth <= 0 || cropHeight <= 0)
+            {
+                return;
+            }
+
+            BitmapSource cropped;
+            try
+            {
+                var rect = new Int32Rect((source.PixelWidth - cropWidth) / 2, (source.PixelHeight - cropHeight) / 2, cropWidth, cropHeight);
+                var crop = new CroppedBitmap(source, rect);
+                crop.Freeze();
+                cropped = crop;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SharpenPreview] crop failed: {ex.Message}");
+                return;
+            }
+
+            var displayWidth = cropWidth * zoom / dpiScale;
+            var displayHeight = cropHeight * zoom / dpiScale;
+            foreach (var image in new[] { SharpenPreviewOriginalImage, SharpenPreviewSharpenedImage })
+            {
+                image.Source = cropped;
+                image.Width = displayWidth;
+                image.Height = displayHeight;
+            }
+
+            _sharpenPreviewEffect ??= Effects.SharpenEffect.TryCreate(SharpenStrengthSlider.Value / 100.0);
+            if (_sharpenPreviewEffect != null)
+            {
+                _sharpenPreviewEffect.Strength = SharpenStrengthSlider.Value / 100.0;
+                _sharpenPreviewEffect.Radius = zoom;
+                SharpenPreviewSharpenedImage.Effect = _sharpenPreviewEffect;
+            }
+
+            UpdateSharpenSplit();
+        }
+
+        private void UpdateSharpenPreviewStrength()
+        {
+            if (_sharpenPreviewEffect != null)
+            {
+                _sharpenPreviewEffect.Strength = SharpenStrengthSlider.Value / 100.0;
+            }
+        }
+
+        private static BitmapSource CreateSharpenSampleBitmap()
+        {
+            const int width = 720;
+            const int height = 200;
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xE9, 0xE4, 0xD8)), null, new Rect(0, 0, width, height));
+                var ink = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B));
+                var thick = new Pen(ink, 3);
+                var thin = new Pen(ink, 1.2);
+                var medium = new Pen(ink, 2);
+
+                var curve = new StreamGeometry();
+                using (var ctx = curve.Open())
+                {
+                    ctx.BeginFigure(new Point(40, 170), false, false);
+                    ctx.BezierTo(new Point(130, 50), new Point(240, 40), new Point(330, 105), true, true);
+                    ctx.BezierTo(new Point(420, 170), new Point(540, 170), new Point(680, 50), true, true);
+                }
+                curve.Freeze();
+                dc.DrawGeometry(null, thick, curve);
+
+                for (var i = 0; i < 8; i++)
+                {
+                    dc.DrawLine(thin, new Point(30 + i * 18, 24), new Point(100 + i * 18, 94));
+                }
+
+                dc.DrawEllipse(null, medium, new Point(290, 82), 38, 38);
+                dc.DrawEllipse(null, thin, new Point(290, 82), 24, 24);
+                dc.DrawEllipse(null, thin, new Point(290, 82), 10, 10);
+
+                for (var i = 0; i < 6; i++)
+                {
+                    dc.DrawLine(medium, new Point(390, 30 + i * 11), new Point(430 + (i % 3) * 12, 30 + i * 11));
+                }
+
+                var triangle = new StreamGeometry();
+                using (var ctx = triangle.Open())
+                {
+                    ctx.BeginFigure(new Point(500, 140), false, true);
+                    ctx.LineTo(new Point(545, 70), true, false);
+                    ctx.LineTo(new Point(590, 140), true, false);
+                }
+                triangle.Freeze();
+                dc.DrawGeometry(null, medium, triangle);
+
+                for (var row = 0; row < 4; row++)
+                {
+                    for (var col = 0; col < 4; col++)
+                    {
+                        dc.DrawEllipse(ink, null, new Point(620 + col * 12, 30 + row * 12), 1.6, 1.6);
+                    }
+                }
+
+                var text = new FormattedText("Sharpen 銳化 ABC 123", System.Globalization.CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight, new Typeface("Segoe UI"), 15, ink, 1.0);
+                dc.DrawText(text, new Point(380, 150));
+            }
+
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        private void FavoriteCover_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (sender is FrameworkElement element)
+            {
+                element.Clip = new RectangleGeometry(new Rect(e.NewSize), 6, 6);
+            }
+        }
+
+        private void FavoriteCover_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: FavoriteFolderItem folder })
+            {
+                ShowFavoriteFolderImages(folder);
+            }
+        }
+
+        private void LoadSharpenSettings()
+        {
+            SharpenCheckBox.IsChecked = _settings.SharpenEnabled;
+            SharpenStrengthSlider.Value = Math.Clamp(Math.Round(_settings.SharpenStrength * 100), 0, 100);
+            SharpenStrengthText.Text = $"{(int)SharpenStrengthSlider.Value}%";
+            foreach (ComboBoxItem item in SharpenScopeComboBox.Items)
+            {
+                if (item.Tag is SharpenScope scope && scope == _settings.SharpenScope)
+                {
+                    SharpenScopeComboBox.SelectedItem = item;
+                    break;
+                }
+            }
+
+            if (!Effects.SharpenEffect.IsAvailable)
+            {
+                SharpenCheckBox.IsEnabled = false;
+                SharpenStrengthSlider.IsEnabled = false;
+                SharpenScopeComboBox.IsEnabled = false;
+                SharpenHintText.SetResourceReference(TextBlock.TextProperty, "Settings_SharpenUnavailable");
+            }
+        }
+
+        private void SaveSharpenSettings()
+        {
+            if (!Effects.SharpenEffect.IsAvailable)
+            {
+                return;
+            }
+
+            _settings.SharpenEnabled = SharpenCheckBox.IsChecked == true;
+            _settings.SharpenStrength = SharpenStrengthSlider.Value / 100.0;
+            if (SharpenScopeComboBox.SelectedItem is ComboBoxItem item && item.Tag is SharpenScope scope)
+            {
+                _settings.SharpenScope = scope;
+            }
         }
 
         private void LoadSettings()
@@ -248,6 +773,33 @@ namespace ImageViewer.Views
                     break;
                 }
             }
+
+            SmoothScrollCheckBox.IsChecked = _settings.SmoothScrollEnabled;
+            SmoothScrollSpeedSlider.Value = Math.Clamp(_settings.SmoothScrollDurationMs, 60, 400);
+            SmoothScrollSpeedText.Text = ((int)SmoothScrollSpeedSlider.Value).ToString();
+            foreach (ComboBoxItem item in SmoothScrollModeComboBox.Items)
+            {
+                if (item.Tag is SmoothScrollMode smoothMode && smoothMode == _settings.SmoothScrollMode)
+                {
+                    SmoothScrollModeComboBox.SelectedItem = item;
+                    break;
+                }
+            }
+
+            foreach (ComboBoxItem item in WaterfallLayoutComboBox.Items)
+            {
+                if (item.Tag is WaterfallLayoutMode layoutMode && layoutMode == _settings.WaterfallLayout)
+                {
+                    WaterfallLayoutComboBox.SelectedItem = item;
+                    break;
+                }
+            }
+
+            WaterfallItemSizeSlider.Value = Controls.Waterfall.WaterfallLayout.ClampItemSize(_settings.WaterfallItemSize);
+            WaterfallItemSizeText.Text = ((int)WaterfallItemSizeSlider.Value).ToString();
+            WaterfallShowFileNameCheckBox.IsChecked = _settings.WaterfallShowFileName;
+
+            LoadSharpenSettings();
 
             foreach (ComboBoxItem item in MapProviderComboBox.Items)
             {
@@ -286,6 +838,8 @@ namespace ImageViewer.Views
             ThumbnailText.Text = _settings.ThumbnailSize.ToString();
             MangaGapSlider.Value = _settings.MangaGap;
             MangaGapText.Text = ((int)_settings.MangaGap).ToString();
+            MangaPageWidthSlider.Value = Math.Clamp(_settings.MangaPageWidthPercent, 50, 100);
+            MangaPageWidthText.Text = FormatMangaPageWidth((int)MangaPageWidthSlider.Value);
             MangaKeyboardScrollStepSlider.Value = Math.Clamp(
                 _settings.MangaKeyboardScrollStep,
                 MangaKeyboardScrollStepSlider.Minimum,
@@ -335,8 +889,6 @@ namespace ImageViewer.Views
 
             LocalSendPathTextBox.Text = _settings.LocalSendPath;
 
-
-            // 加载语言设置
             foreach (ComboBoxItem item in LanguageComboBox.Items)
             {
                 if (item.Tag is AppLanguage lang && lang == _settings.Language)
@@ -440,12 +992,10 @@ namespace ImageViewer.Views
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
 
-
             if (ViewModeComboBox.SelectedItem is ComboBoxItem viewItem && viewItem.Tag is ViewMode mode)
             {
                 _settings.DefaultViewMode = mode;
             }
-            // 保存主题
             if (ThemeComboBox.SelectedItem is ComboBoxItem themeItem && themeItem.Tag is AppTheme theme)
             {
                 _settings.Theme = theme;
@@ -456,6 +1006,23 @@ namespace ImageViewer.Views
             {
                 _settings.ScrollWheelBehavior = behavior;
             }
+
+            _settings.SmoothScrollEnabled = SmoothScrollCheckBox.IsChecked == true;
+            _settings.SmoothScrollDurationMs = (int)SmoothScrollSpeedSlider.Value;
+            if (SmoothScrollModeComboBox.SelectedItem is ComboBoxItem smoothItem && smoothItem.Tag is SmoothScrollMode smoothScrollMode)
+            {
+                _settings.SmoothScrollMode = smoothScrollMode;
+            }
+
+            if (WaterfallLayoutComboBox.SelectedItem is ComboBoxItem waterfallItem && waterfallItem.Tag is WaterfallLayoutMode waterfallLayout)
+            {
+                _settings.WaterfallLayout = waterfallLayout;
+            }
+
+            _settings.WaterfallItemSize = WaterfallItemSizeSlider.Value;
+            _settings.WaterfallShowFileName = WaterfallShowFileNameCheckBox.IsChecked == true;
+
+            SaveSharpenSettings();
 
             if (MapProviderComboBox.SelectedItem is ComboBoxItem mapItem && mapItem.Tag is MapProvider provider)
             {
@@ -480,6 +1047,7 @@ namespace ImageViewer.Views
             _settings.PreloadCount = (int)PreloadSlider.Value;
             _settings.ThumbnailSize = (int)ThumbnailSlider.Value;
             _settings.MangaGap = MangaGapSlider.Value;
+            _settings.MangaPageWidthPercent = (int)MangaPageWidthSlider.Value;
             _settings.MangaKeyboardScrollStep = Math.Clamp(
                 MangaKeyboardScrollStepSlider.Value,
                 MangaKeyboardScrollStepSlider.Minimum,
@@ -518,22 +1086,15 @@ namespace ImageViewer.Views
             }
 
             _settings.LocalSendPath = LocalSendPathTextBox.Text ?? string.Empty;
-            // 保存语言设置
             if (LanguageComboBox.SelectedItem is ComboBoxItem langItem &&
                 langItem.Tag is AppLanguage selectedLang)
             {
                 var oldLang = _settings.Language;
                 _settings.Language = selectedLang;
 
-                // 如果语言改变，应用新语言
                 if (oldLang != selectedLang)
                 {
                     LanguageManager.Instance.SetLanguage(selectedLang);
-                    //MessageBox.Show(
-                    //    LanguageManager.GetString("Msg_LanguageChanged"),
-                    //    LanguageManager.GetString("Msg_Hint"),
-                    //    MessageBoxButton.OK,
-                    //    MessageBoxImage.Information);
                 }
             }
             _settings.Save();
@@ -1109,7 +1670,13 @@ namespace ImageViewer.Views
         {
             foreach (var folder in FavoriteFolderItems)
             {
-                folder.FavoriteImageCount = FavoriteImageItems.Count(item => IsImageUnderFolder(item, folder.FolderPath));
+                var images = FavoriteImageItems.Where(item => IsImageUnderFolder(item, folder.FolderPath)).ToList();
+                folder.FavoriteImageCount = images.Count;
+
+                var covers = images.Where(item => item.Exists).OrderByDescending(item => item.CreatedAt).Take(3).ToList();
+                folder.Cover1 = covers.ElementAtOrDefault(0);
+                folder.Cover2 = covers.ElementAtOrDefault(1);
+                folder.Cover3 = covers.ElementAtOrDefault(2);
             }
         }
 
@@ -1291,7 +1858,6 @@ namespace ImageViewer.Views
             }
         }
 
-
         private static int ParseNonNegativeInt(string? text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -1307,10 +1873,6 @@ namespace ImageViewer.Views
             return 0;
         }
 
-
-
-
-        // 打开网站方法
         private void OpenWebsite_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -1323,7 +1885,6 @@ namespace ImageViewer.Views
                         url = "https://" + url;
                     }
 
-                    // 使用默认浏览器打开
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = url,
@@ -1415,7 +1976,6 @@ namespace ImageViewer.Views
             if (result.success)
             {
                 var formats = string.Join("/", selected.Select(e2 => e2.TrimStart('.').ToUpperInvariant()));
-                // 修改：使用本地化字符串
                 var msg = LanguageManager.GetString("Msg_AssociationSuccess", formats);
                 MessageBox.Show(
                     msg,
@@ -1434,9 +1994,6 @@ namespace ImageViewer.Views
             }
         }
 
-        /// <summary>
-        /// 将本程序注册为支持格式的默认查看器(用户范围,不需要管理员权限)。
-        /// </summary>
         private (bool success, string? errorMessage) TryRegisterAsDefaultViewer(IReadOnlyList<string> extensions)
         {
             try
@@ -1587,6 +2144,15 @@ namespace ImageViewer.Views
 
             [ObservableProperty]
             private bool _isSelected;
+
+            [ObservableProperty]
+            private FavoriteItem? _cover1;
+
+            [ObservableProperty]
+            private FavoriteItem? _cover2;
+
+            [ObservableProperty]
+            private FavoriteItem? _cover3;
 
             public FavoriteFolderItem(string folderPath, string name, DateTime createdAt, bool isExpanded)
             {

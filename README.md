@@ -2,6 +2,11 @@
 一款基于 WPF 的 Windows 图片查看器，支持图片、压缩包与 PDF 的浏览，面向漫画/图集场景优化。  
 A WPF-based Windows image viewer that supports images, archives, and PDFs, optimized for comics and galleries.
 
+
+https://pan.baidu.com/s/1t4QDHJ7j_RDUcxAz6jYKOA 提取码: 94sd
+
+https://wwbaz.lanzout.com/b0139dnxaj 密码:6qv8
+
 ## 主要功能 / Features
 - 多格式浏览：常见图片、RAW、PDF、压缩包（支持密码）。  
 - 多视图模式：单图、双页、漫画长条、瀑布流缩略图。  
@@ -60,8 +65,5 @@ PDF rendering relies on `pdfium.dll`. If missing or architecture mismatched, pla
 
 
 ## 多种主题
-<img width="960" height="780" alt="PixPin_2025-12-28_13-31-59" src="https://github.com/user-attachments/assets/1ff0b938-85d0-43c8-9f7e-eaad47d9f6af" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-39" src="https://github.com/user-attachments/assets/dd95349e-f9b1-4cb2-bf7b-52bd51fafc24" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-31" src="https://github.com/user-attachments/assets/ab38fee6-1f41-4978-919a-c15a956e8cae" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-25" src="https://github.com/user-attachments/assets/c888b1e5-8cfc-4f4c-9241-71bc225384db" />
-<img width="960" height="780" alt="PixPin_2025-12-22_19-57-17" src="https://github.com/user-attachments/assets/ebd2b06f-53b3-47bf-8f6c-fbdd137c2599" />
+<img width="960" height="780" alt="PixPin_2026-01-02_20-29-37" src="https://github.com/user-attachments/assets/82714fdd-1e07-4cce-9e72-d725c7baeb17" />
+<img width="800" height="600" alt="PixPin_2026-01-02_20-29-45" src="https://github.com/user-attachments/assets/3d5f827a-5e59-46cb-9d93-1345b08b9544" />

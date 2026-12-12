@@ -8,40 +8,25 @@ using System.Windows.Threading;
 
 namespace ImageViewer.Controls
 {
-    /// <summary>
-    /// </summary>
     public enum GifLoopMode
     {
-        /// <summary>无限循环</summary>
         Infinite,
-        /// <summary>播放指定次数</summary>
         Count,
-        /// <summary>播放一次后停止</summary>
         Once
     }
 
-    /// <summary>
-    /// </summary>
     public class GifViewerControl : Control
     {
-        #region 私有字段
 
         private Image? _image;
         private DispatcherTimer? _timer;
         private BitmapFrame[]? _frames;
-        private int[]? _frameDelays; // 每帧延时（毫秒）
+        private int[]? _frameDelays;
         private int _loopCompletedCount;
 
         private const int MinFrameDelay = 20;
-        // 默认帧延时（毫秒），当元数据缺失时使用
         private const int DefaultFrameDelay = 100;
 
-        #endregion
-
-        #region 依赖属性
-
-        /// <summary>
-        /// </summary>
         public static readonly DependencyProperty SourceProperty =
             DependencyProperty.Register(
                 nameof(Source),
@@ -55,9 +40,6 @@ namespace ImageViewer.Controls
             set => SetValue(SourceProperty, value);
         }
 
-        /// <summary>
-        /// 是否正在播放
-        /// </summary>
         public static readonly DependencyProperty IsPlayingProperty =
             DependencyProperty.Register(
                 nameof(IsPlaying),
@@ -71,9 +53,6 @@ namespace ImageViewer.Controls
             set => SetValue(IsPlayingProperty, value);
         }
 
-        /// <summary>
-        /// 播放速度系数（1.0 = 正常速度）
-        /// </summary>
         public static readonly DependencyProperty SpeedProperty =
             DependencyProperty.Register(
                 nameof(Speed),
@@ -87,9 +66,6 @@ namespace ImageViewer.Controls
             set => SetValue(SpeedProperty, value);
         }
 
-        /// <summary>
-        /// 循环模式
-        /// </summary>
         public static readonly DependencyProperty LoopModeProperty =
             DependencyProperty.Register(
                 nameof(LoopMode),
@@ -103,8 +79,6 @@ namespace ImageViewer.Controls
             set => SetValue(LoopModeProperty, value);
         }
 
-        /// <summary>
-        /// </summary>
         public static readonly DependencyProperty LoopCountProperty =
             DependencyProperty.Register(
                 nameof(LoopCount),
@@ -118,9 +92,6 @@ namespace ImageViewer.Controls
             set => SetValue(LoopCountProperty, value);
         }
 
-        /// <summary>
-        /// 当前帧索引
-        /// </summary>
         public static readonly DependencyProperty CurrentFrameIndexProperty =
             DependencyProperty.Register(
                 nameof(CurrentFrameIndex),
@@ -134,9 +105,6 @@ namespace ImageViewer.Controls
             set => SetValue(CurrentFrameIndexProperty, value);
         }
 
-        /// <summary>
-        /// 总帧数（只读）
-        /// </summary>
         public static readonly DependencyPropertyKey FrameCountPropertyKey =
             DependencyProperty.RegisterReadOnly(
                 nameof(FrameCount),
@@ -152,8 +120,6 @@ namespace ImageViewer.Controls
             private set => SetValue(FrameCountPropertyKey, value);
         }
 
-        /// <summary>
-        /// </summary>
         public static readonly DependencyPropertyKey IsAnimatedPropertyKey =
             DependencyProperty.RegisterReadOnly(
                 nameof(IsAnimated),
@@ -169,13 +135,6 @@ namespace ImageViewer.Controls
             private set => SetValue(IsAnimatedPropertyKey, value);
         }
 
-        #endregion
-
-        #region 路由事件
-
-        /// <summary>
-        /// 播放完成事件（非无限循环模式）
-        /// </summary>
         public static readonly RoutedEvent PlaybackCompletedEvent =
             EventManager.RegisterRoutedEvent(
                 nameof(PlaybackCompleted),
@@ -189,10 +148,6 @@ namespace ImageViewer.Controls
             remove => RemoveHandler(PlaybackCompletedEvent, value);
         }
 
-        #endregion
-
-        #region 构造函数
-
         static GifViewerControl()
         {
             DefaultStyleKeyProperty.OverrideMetadata(
@@ -205,25 +160,16 @@ namespace ImageViewer.Controls
             Unloaded += OnUnloaded;
         }
 
-        #endregion
-
-        #region 重写方法
-
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
             _image = GetTemplateChild("PART_Image") as Image;
 
-            // 如果已有帧数据，显示当前帧
             if (_frames != null && _frames.Length > 0 && _image != null)
             {
                 DisplayCurrentFrame();
             }
         }
-
-        #endregion
-
-        #region 属性变更处理
 
         private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
@@ -273,15 +219,8 @@ namespace ImageViewer.Controls
             }
         }
 
-        #endregion
-
-        #region 核心方法
-
-        /// <summary>
-        /// </summary>
         private void LoadGif(object? source)
         {
-            // 清理旧资源
             Cleanup();
 
             if (source == null) return;
@@ -299,7 +238,6 @@ namespace ImageViewer.Controls
                 else if (source is Stream s)
                 {
                     stream = s;
-                    // 确保流可定位
                     if (!stream.CanSeek)
                     {
                         var ms = new MemoryStream();
@@ -327,12 +265,10 @@ namespace ImageViewer.Controls
                         stream.Dispose();
                 }
 
-                // 更新属性
                 FrameCount = _frames?.Length ?? 0;
                 IsAnimated = FrameCount > 1;
                 CurrentFrameIndex = 0;
 
-                // 开始播放
                 if (IsAnimated && IsPlaying)
                 {
                     StartPlayback();
@@ -340,13 +276,11 @@ namespace ImageViewer.Controls
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"GIF 加载失败: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"GIF 載入失敗: {ex.Message}");
                 Cleanup();
             }
         }
 
-        /// <summary>
-        /// </summary>
         private void DecodeGif(Stream stream)
         {
             var decoder = new GifBitmapDecoder(
@@ -738,9 +672,6 @@ namespace ImageViewer.Controls
             }
         }
 
-        /// <summary>
-        /// 显示当前帧
-        /// </summary>
         private void DisplayCurrentFrame()
         {
             if (_image == null || _frames == null || _frames.Length == 0)
@@ -750,9 +681,6 @@ namespace ImageViewer.Controls
             _image.Source = _frames[index];
         }
 
-        /// <summary>
-        /// 开始播放
-        /// </summary>
         private void StartPlayback()
         {
             if (_frames == null || _frames.Length <= 1)
@@ -769,17 +697,11 @@ namespace ImageViewer.Controls
             _timer.Start();
         }
 
-        /// <summary>
-        /// 停止播放
-        /// </summary>
         private void StopPlayback()
         {
             _timer?.Stop();
         }
 
-        /// <summary>
-        /// 更新定时器间隔
-        /// </summary>
         private void UpdateTimerInterval()
         {
             if (_timer == null || _frameDelays == null || _frameDelays.Length == 0)
@@ -788,16 +710,12 @@ namespace ImageViewer.Controls
             var index = Math.Max(0, Math.Min(CurrentFrameIndex, _frameDelays.Length - 1));
             var delay = _frameDelays[index];
 
-            // 应用速度系数
             var adjustedDelay = (int)(delay / Speed);
             adjustedDelay = Math.Max(adjustedDelay, MinFrameDelay);
 
             _timer.Interval = TimeSpan.FromMilliseconds(adjustedDelay);
         }
 
-        /// <summary>
-        /// 定时器触发 - 切换下一帧
-        /// </summary>
         private void OnTimerTick(object? sender, EventArgs e)
         {
             if (_frames == null || _frames.Length <= 1)
@@ -805,12 +723,10 @@ namespace ImageViewer.Controls
 
             var nextIndex = CurrentFrameIndex + 1;
 
-            // 检查是否完成一轮
             if (nextIndex >= _frames.Length)
             {
                 _loopCompletedCount++;
 
-                // 检查循环模式
                 switch (LoopMode)
                 {
                     case GifLoopMode.Once:
@@ -836,9 +752,6 @@ namespace ImageViewer.Controls
             CurrentFrameIndex = nextIndex;
         }
 
-        /// <summary>
-        /// 跳转到指定帧
-        /// </summary>
         public void SeekToFrame(int frameIndex)
         {
             if (_frames == null || _frames.Length == 0)
@@ -847,17 +760,11 @@ namespace ImageViewer.Controls
             CurrentFrameIndex = Math.Max(0, Math.Min(frameIndex, _frames.Length - 1));
         }
 
-        /// <summary>
-        /// 切换播放/暂停
-        /// </summary>
         public void TogglePlayPause()
         {
             IsPlaying = !IsPlaying;
         }
 
-        /// <summary>
-        /// 获取当前帧的静态图像
-        /// </summary>
         public BitmapSource? GetCurrentFrame()
         {
             if (_frames == null || _frames.Length == 0)
@@ -866,10 +773,6 @@ namespace ImageViewer.Controls
             var index = Math.Max(0, Math.Min(CurrentFrameIndex, _frames.Length - 1));
             return _frames[index];
         }
-
-        #endregion
-
-        #region 清理
 
         private void Cleanup()
         {
@@ -894,8 +797,5 @@ namespace ImageViewer.Controls
             }
         }
 
-        #endregion
     }
 }
-
-

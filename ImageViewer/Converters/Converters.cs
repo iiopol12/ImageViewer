@@ -30,6 +30,25 @@ namespace ImageViewer.Converters
         }
     }
 
+    public class EnumEqualsConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            return value != null && parameter != null &&
+                   string.Equals(value.ToString(), parameter.ToString(), StringComparison.Ordinal);
+        }
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (value is true && parameter != null && targetType.IsEnum)
+            {
+                return Enum.Parse(targetType, parameter.ToString()!);
+            }
+
+            return Binding.DoNothing;
+        }
+    }
+
     public class NullToVisibilityConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -91,17 +110,13 @@ namespace ImageViewer.Converters
         }
     }
 
-    
-
     public class BoolToBookmarkIconConverter : IValueConverter
     {
-        // 填充星星路径
         private const string FilledStarData =
             "M8,0 L9.76,5.17 L15.3,5.64 L10.8,9.02 " +
             "L12.24,14.36 L8,11.4 L3.76,14.36 " +
             "L5.2,9.02 L0.7,5.64 L6.24,5.17 Z";
 
-        // 空心星星路径（简单版本，可以跟填充一样，看你需求）
         private const string EmptyStarData =
             "M8,0 L9.76,5.17 L15.3,5.64 L10.8,9.02 " +
             "L12.24,14.36 L8,11.4 L3.76,14.36 " +
@@ -269,92 +284,6 @@ namespace ImageViewer.Converters
         }
     }
 
-    public class MangaPlaceholderHeightConverter : IMultiValueConverter
-    {
-        private const double DefaultAspectRatio = 1.4;
-        private const double MinPlaceholderHeight = 120;
-        private const double DefaultDecodeWidth = 1600;
-
-        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-        {
-            if (values.Length < 3)
-            {
-                return 0d;
-            }
-
-            if (values[0] != null)
-            {
-                return 0d;
-            }
-
-            double decodeWidth = GetDouble(values[2], DefaultDecodeWidth);
-            if (decodeWidth <= 0)
-            {
-                decodeWidth = DefaultDecodeWidth;
-            }
-
-            if (values[1] is BitmapSource thumb && thumb.PixelWidth > 0 && thumb.PixelHeight > 0)
-            {
-                double ratio = (double)thumb.PixelHeight / thumb.PixelWidth;
-                return Math.Max(MinPlaceholderHeight, decodeWidth * ratio);
-            }
-
-            return Math.Max(MinPlaceholderHeight, decodeWidth * DefaultAspectRatio);
-        }
-
-        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-        {
-            throw new NotImplementedException();
-        }
-
-        private static double GetDouble(object value, double fallback)
-        {
-            if (value is double d)
-            {
-                return d;
-            }
-
-            if (value is int i)
-            {
-                return i;
-            }
-
-            if (value != null && double.TryParse(value.ToString(), out var parsed))
-            {
-                return parsed;
-            }
-
-            return fallback;
-        }
-    }
-
-    public class MangaImageSourceConverter : IMultiValueConverter
-    {
-        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-        {
-            if (values.Length > 0 && values[0] is BitmapSource full)
-            {
-                return full;
-            }
-
-            if (values.Length > 1 && values[1] is BitmapSource thumb)
-            {
-                return thumb;
-            }
-
-            return null;
-        }
-
-        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-        {
-            throw new NotImplementedException();
-        }
-    }
-
-    /// <summary>
-    /// 图片视图可见性转换器
-    /// 用于在瀑布流显示时隐藏单图/双页/漫画视图
-    /// </summary>
     public class ImageViewVisibilityConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -366,11 +295,9 @@ namespace ImageViewer.Converters
             bool showWaterfall = values[1] is bool waterfall && waterfall;
             string mode = parameter?.ToString() ?? "Single";
 
-            // 如果瀑布流显示，则隐藏所有其他视图
             if (showWaterfall)
                 return Visibility.Collapsed;
 
-            // 否则根据当前模式显示对应视图
             if (mode == "Manga")
             {
                 return isMangaMode ? Visibility.Visible : Visibility.Collapsed;
@@ -386,8 +313,6 @@ namespace ImageViewer.Converters
             throw new NotImplementedException();
         }
     }
-
-
 
     public class GifVisibilityConverter : IMultiValueConverter
     {
@@ -423,7 +348,6 @@ namespace ImageViewer.Converters
         }
     }
 
-
     public class SpeedToTextConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -441,7 +365,6 @@ namespace ImageViewer.Converters
         }
     }
 
- 
     public class FrameProgressConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -461,10 +384,6 @@ namespace ImageViewer.Converters
         }
     }
 
-    /// <summary>
-    /// 根据漫画模式、显示侧边栏设置和全屏状态计算侧边栏宽度
-    /// 参数顺序：IsMangaMode, ShowSidebar, IsFullScreen, SidebarWidth
-    /// </summary>
     public class MangaSidebarWidthConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -477,7 +396,6 @@ namespace ImageViewer.Converters
             bool isFullScreen = values[2] is bool full && full;
             double sidebarWidth = values[3] is double width ? width : 200;
 
-            // 只有漫画模式、显示侧边栏且非全屏时才显示侧边栏
             if (isMangaMode && showSidebar && !isFullScreen)
             {
                 return new GridLength(sidebarWidth);
@@ -492,10 +410,6 @@ namespace ImageViewer.Converters
         }
     }
 
-    /// <summary>
-    /// 根据非漫画模式、显示侧边栏设置和全屏状态计算底边栏高度
-    /// 参数顺序：IsMangaMode, ShowSidebar, IsFullScreen, BottomBarHeight
-    /// </summary>
     public class BottomBarHeightConverter : IMultiValueConverter
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
@@ -508,7 +422,6 @@ namespace ImageViewer.Converters
             bool isFullScreen = values[2] is bool full && full;
             double bottomBarHeight = values[3] is double height ? height : 120;
 
-            // 只有非漫画模式、显示侧边栏且非全屏时才显示底边栏
             if (!isMangaMode && showSidebar && !isFullScreen)
             {
                 return new GridLength(bottomBarHeight);
@@ -523,5 +436,3 @@ namespace ImageViewer.Converters
         }
     }
 }
-
-

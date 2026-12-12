@@ -22,57 +22,76 @@ using System.Windows.Threading;
 namespace ImageViewer.ViewModels
 {
 
-    /// <summary>
-    /// 主视图模型 - 处理图片查看器的核心业务逻辑
-    /// </summary>
     public partial class MainViewModel : ObservableObject, IDisposable
     {
-        private readonly ImageService _imageService;// 图片加载和缓存服务
-        private readonly FileWatcherService _fileWatcher; // 文件系统监视服务
+        private readonly ImageService _imageService;
+        private readonly FileWatcherService _fileWatcher;
         private readonly LocalSendService _localSendService;
-        private readonly DispatcherTimer _slideshowTimer;// 幻灯片播放定时器
+        private readonly SemaphoreSlim _openPathGate = new(1, 1);
+        private readonly DispatcherTimer _slideshowTimer;
         private readonly Random _slideshowRandom = new();
         private List<int>? _slideshowShuffleOrder;
         private int[]? _slideshowShufflePositionByIndex;
         private int _slideshowShufflePosition;
 
-        // === 取消令牌 ===
-        private CancellationTokenSource? _preloadCts;   // 预加载取消令牌
-        private CancellationTokenSource? _thumbnailCts; // 缩略图加载取消令牌
+        private CancellationTokenSource? _preloadCts;
+        private CancellationTokenSource? _thumbnailCts;
         private CancellationTokenSource? _mangaViewportCts;
 
-        // === 状态标志 ===
-        private bool _suppressIndexChangeHandling;  // 抑制索引变化处理标志
+        private bool _suppressIndexChangeHandling;
+        private bool _suppressReadingPositionSave;
+        private readonly DispatcherTimer _settingsSaveTimer;
 
         private bool _hasSavedViewStateBeforeAnimatedGif;
         private bool _fitToWindowBeforeAnimatedGif;
         private double _zoomLevelBeforeAnimatedGif = 1.0;
         private int _loadCurrentImageRequestId;
-        private const int MangaViewportFullImageRadius = 3;
+        private readonly object _thumbnailPriorityLock = new();
+        private HashSet<string> _thumbnailPriorityKeys = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _activePriorityThumbnailKeys = new(StringComparer.Ordinal);
+        private int? _pdfRenderTargetWidth;
 
         private const double GcjA = 6378245.0;
         private const double GcjEe = 0.00669342162296594323;
         public MainViewModel()
         {
-            // 加载应用设置
-            Settings = AppSettings.Load();
+            Helpers.StartupTrace.Log("MainViewModel 建構開始");
+            Settings = AppSettings.LoadForStartup();
             CurrentViewMode = Settings.DefaultViewMode;
+            MangaZoomLevel = Math.Clamp(Settings.MangaZoom, 0.1, 5.0);
+            Helpers.StartupTrace.Log("MainViewModel 設定載入完成");
 
             _imageService = new ImageService();
             _imageService.ArchivePasswordCanceled += OnArchivePasswordCanceled;
             _imageService.ArchiveLoadStrategy = Settings.ArchiveLoadStrategy;
             Settings.PropertyChanged += OnSettingsPropertyChanged;
+            LanguageManager.Instance.LanguageChanged += OnLanguageChanged;
+            PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PositionText))
+                {
+                    OnPropertyChanged(nameof(PositionShortText));
+                }
+            };
             _fileWatcher = new FileWatcherService();
             _localSendService = new LocalSendService(Settings);
             _slideshowTimer = new DispatcherTimer();
             _slideshowTimer.Tick += SlideshowTimer_Tick;
+            _settingsSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            _settingsSaveTimer.Tick += (_, _) =>
+            {
+                _settingsSaveTimer.Stop();
+                Settings.Save();
+            };
 
+            Helpers.StartupTrace.Log("MainViewModel 服務建立完成");
             ThemeManager.Apply(Settings.Theme);
+            Helpers.StartupTrace.Log("主題套用完成");
 
-            // 订阅文件系统事件
             _fileWatcher.FileCreated += OnFileCreated;
             _fileWatcher.FileDeleted += OnFileDeleted;
             _fileWatcher.FileRenamed += OnFileRenamed;
+            Helpers.StartupTrace.Log("MainViewModel 建構完成");
         }
 
         private void OnArchivePasswordCanceled(string archivePath)
@@ -90,7 +109,7 @@ namespace ImageViewer.ViewModels
             {
                 Application.Current?.Dispatcher?.InvokeAsync(() =>
                 {
-                    StatusMessage = "已取消输入密码";
+                    StatusMessage = "已取消輸入密碼";
                     IsImageLoading = false;
                     IsBusyLoading = false;
                 }, DispatcherPriority.Background);
@@ -111,6 +130,17 @@ namespace ImageViewer.ViewModels
             {
                 ThemeManager.Apply(Settings.Theme);
             }
+            else if (e.PropertyName is nameof(AppSettings.WaterfallLayout)
+                     or nameof(AppSettings.WaterfallItemSize)
+                     or nameof(AppSettings.WaterfallShowFileName)
+                     or nameof(AppSettings.SidebarThumbnailMode)
+                     or nameof(AppSettings.SidebarWidth)
+                     or nameof(AppSettings.MangaZoom)
+                     or nameof(AppSettings.MangaAutoScrollSpeed))
+            {
+                _settingsSaveTimer.Stop();
+                _settingsSaveTimer.Start();
+            }
         }
 
         private static bool IsFolderPath(string path)
@@ -123,83 +153,59 @@ namespace ImageViewer.ViewModels
             return ImageFilterOptions.FromSettings(Settings);
         }
 
-        #region 属性定义
-        // === 应用设置 ===
         [ObservableProperty]
         private AppSettings _settings = new();
-        // === 图片集合 ===
         [ObservableProperty]
         private ObservableCollection<ImageInfo> _images = new();
-        // === 当前图片信息 ===
         [ObservableProperty]
         private ImageInfo? _currentImage;
-        // === 第二张图片（双页模式使用） ===
         [ObservableProperty]
         private ImageInfo? _secondImage;
-        // === 显示的图片位图 ===
         [ObservableProperty]
         private BitmapSource? _displayImage;
-        // === 第二张显示的图片位图（双页模式） ===
         [ObservableProperty]
         private BitmapSource? _secondDisplayImage;
-        // === 当前图片索引 ===
         [ObservableProperty]
         private int _currentIndex = -1;
-        // === 当前文件夹路径 ===
         [ObservableProperty]
         private string _currentFolderPath = string.Empty;
-        // === 当前查看模式 ===
         [ObservableProperty]
         private ViewMode _currentViewMode = ViewMode.Single;
-        // === 缩放级别 ===
         [ObservableProperty]
         private double _zoomLevel = 1.0;
-        // === 漫画模式缩放级别 ===
         [ObservableProperty]
         private double _mangaZoomLevel = 1.0;
-        // === 瀑布流视图缩放级别 ===
         [ObservableProperty]
         private double _waterfallZoomLevel = 1.0;
         [ObservableProperty]
         private double _panX;
         [ObservableProperty]
         private double _panY;
-        // === 是否全屏 ===
         [ObservableProperty]
         private bool _isFullScreen;
-        // === 幻灯片是否激活 ===
         [ObservableProperty]
         private bool _isSlideShowActive;
 
         [ObservableProperty]
         private bool _isMangaAutoScrollActive;
 
-        // === 是否正在繁忙加载 ===
         [ObservableProperty]
         private bool _isBusyLoading;
 
-        // === 是否正在加载图片 ===
         [ObservableProperty]
         private bool _isImageLoading;
-        // === 是否正在分享 ===
         [ObservableProperty]
         private bool _isSharing;
-        // === 状态栏消息 ===
         [ObservableProperty]
-        private string _statusMessage = "就绪";
-        // === 是否适应窗口 ===
+        private string _statusMessage = "就緒";
         [ObservableProperty]
         private bool _fitToWindow = true;
-        // === 滚动偏移量（漫画模式使用） ===
         [ObservableProperty]
         private double _scrollOffset;
-        // === 是否显示空状态 ===
         [ObservableProperty]
         private bool _showEmptyState = true;
-        // === 是否显示瀑布流视图 ===
         [ObservableProperty]
         private bool _showWaterfallView = false;
-        // === 是否显示图片信息面板 ===
         [ObservableProperty]
         private bool _isInfoPanelVisible;
 
@@ -209,27 +215,41 @@ namespace ImageViewer.ViewModels
         [ObservableProperty]
         private string _renameFileNameText = string.Empty;
 
-        // === 漫画模式缩略图总览是否可见 ===
         [ObservableProperty]
         private bool _isMangaOverviewVisible;
 
-
-        /// === 当前GIF数据 ===
         [ObservableProperty]
         private byte[]? _currentGifData;
 
-        /// === 当前图片是否为动画GIF ===
         [ObservableProperty]
         private bool _isCurrentAnimatedGif;
 
-
-
-        /// <summary>位置文本 - 显示当前图片位置</summary>
-        /// 
         public string PositionText => Images.Count > 0 && CurrentIndex >= 0
-            ? $"第 {CurrentIndex + 1}/{Images.Count} 张"
-            : "无图片";
-        /// <summary>是否有图片</summary>
+            ? $"第 {CurrentIndex + 1}/{Images.Count} 張"
+            : LanguageManager.GetString("Status_NoImages");
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            OnPropertyChanged(nameof(PositionText));
+        }
+        public string PositionShortText => Images.Count > 0 && CurrentIndex >= 0
+            ? $"{CurrentIndex + 1} / {Images.Count}"
+            : string.Empty;
+        public string CurrentFolderName
+        {
+            get
+            {
+                var path = CurrentFolderPath;
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    return string.Empty;
+                }
+
+                var trimmed = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+                var name = System.IO.Path.GetFileName(trimmed);
+                return string.IsNullOrEmpty(name) ? trimmed : name;
+            }
+        }
         public bool HasImages => Images.Count > 0;
         public IReadOnlyList<ImageInfo> SelectedImages => Images.Where(i => i.IsSelected).ToList();
 
@@ -248,43 +268,27 @@ namespace ImageViewer.ViewModels
             public IReadOnlyList<ImageInfo> Images { get; }
             public int SkippedCount { get; }
         }
-        ///// <summary>是否可以前往上一张</summary>
-        //public bool CanGoPrevious => CurrentIndex > 0;
-        ///// <summary>是否可以前往下一张</summary>
-        //public bool CanGoNext => CurrentIndex < Images.Count - 1;
-        /// <summary>当前路径是否已收藏（文件夹/压缩包/PDF）</summary>
         public bool IsCurrentFolderBookmarked => IsFolderBookmarked(GetCurrentFolderBookmarkPath());
-        /// <summary>当前路径是否可收藏</summary>
         public bool IsCurrentFolderBookmarkAvailable => !string.IsNullOrWhiteSpace(GetCurrentFolderBookmarkPath());
 
-        /// <summary>是否双页模式</summary>
         public bool IsDoublePage => CurrentViewMode == ViewMode.DoublePage;
 
-        /// <summary>是否漫画模式</summary>
         public bool IsMangaMode => CurrentViewMode == ViewMode.Manga;
 
-
-        /// <summary>是否单图模式</summary>
         public bool IsSingleMode => CurrentViewMode == ViewMode.Single;
 
-        /// <summary>当前激活的缩放级别</summary>
         public double ActiveZoomLevel => IsMangaMode ? MangaZoomLevel : ZoomLevel;
 
-
-
-
-        /// <summary>缩放级别变化时触发</summary>
         partial void OnZoomLevelChanged(double value)
         {
             OnPropertyChanged(nameof(ActiveZoomLevel));
         }
 
-        /// <summary>漫画模式缩放级别变化时触发</summary>
         partial void OnMangaZoomLevelChanged(double value)
         {
             OnPropertyChanged(nameof(ActiveZoomLevel));
+            Settings.MangaZoom = Math.Round(value, 3);
         }
-        /// <summary>当前查看模式变化时触发</summary>
         partial void OnCurrentViewModeChanged(ViewMode value)
         {
             OnPropertyChanged(nameof(ActiveZoomLevel));
@@ -292,7 +296,7 @@ namespace ImageViewer.ViewModels
             {
                 StopMangaAutoScroll();
                 IsMangaOverviewVisible = false;
-
+                ReleaseMangaPages();
             }
         }
 
@@ -301,28 +305,149 @@ namespace ImageViewer.ViewModels
             if (value)
             {
                 StopMangaAutoScroll();
+                ReturnToWaterfallOnEscape = false;
             }
+        }
+
+        public bool ReturnToWaterfallOnEscape { get; private set; }
+
+        public void UpdatePdfRenderTargetWidth(int? targetWidth)
+        {
+            var bucketedWidth = BucketPdfRenderWidth(targetWidth);
+            if (_pdfRenderTargetWidth == bucketedWidth)
+            {
+                return;
+            }
+
+            _pdfRenderTargetWidth = bucketedWidth;
+            if (CurrentImage?.SourceKind == ImageSourceKind.PdfPage &&
+                !IsMangaMode &&
+                !ShowWaterfallView)
+            {
+                _ = LoadCurrentImage();
+            }
+        }
+
+        private static int? BucketPdfRenderWidth(int? targetWidth)
+        {
+            if (!targetWidth.HasValue || targetWidth.Value <= 0)
+            {
+                return null;
+            }
+
+            var width = targetWidth.Value;
+            if (width <= 1200) return 1200;
+            if (width <= 1800) return 1800;
+            if (width <= 2400) return 2400;
+            return 3200;
+        }
+
+        private readonly (int Width, int Height) _displayDecodeBox = Helpers.DisplayInfo.GetLargestScreenPixelSize();
+
+        private bool UsesFitDecode(ImageInfo image)
+        {
+            return !IsMangaMode && image.SourceKind != ImageSourceKind.PdfPage;
+        }
+
+        private Task<BitmapSource?> LoadDisplayImageAsync(
+            ImageInfo image,
+            CancellationToken token,
+            PdfRenderPriority priority)
+        {
+            return UsesFitDecode(image)
+                ? _imageService.LoadImageFitAsync(image, _displayDecodeBox.Width, _displayDecodeBox.Height, token)
+                : _imageService.LoadImageAsync(image, GetImageDecodeWidth(image), token, priority);
+        }
+
+        public bool IsResolutionUpgradeInProgress { get; private set; }
+
+        public async Task EnsureFullResolutionAsync()
+        {
+            var image = CurrentImage;
+            var display = DisplayImage;
+            var secondImage = SecondImage;
+            var secondDisplay = SecondDisplayImage;
+            var needMain = image != null && ImageService.IsReducedDecode(display);
+            var needSecond = secondImage != null && ImageService.IsReducedDecode(secondDisplay);
+            if (!needMain && !needSecond)
+            {
+                return;
+            }
+
+            var token = _preloadCts?.Token ?? CancellationToken.None;
+            var mainTask = needMain ? _imageService.LoadImageAsync(image!, null, token) : null;
+            var secondTask = needSecond ? _imageService.LoadImageAsync(secondImage!, null, token) : null;
+            var full = mainTask != null ? await mainTask : null;
+            var fullSecond = secondTask != null ? await secondTask : null;
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            IsResolutionUpgradeInProgress = true;
+            try
+            {
+                if (full != null && ReferenceEquals(CurrentImage, image) && ReferenceEquals(DisplayImage, display))
+                {
+                    DisplayImage = full;
+                }
+
+                if (fullSecond != null && ReferenceEquals(SecondImage, secondImage) &&
+                    ReferenceEquals(SecondDisplayImage, secondDisplay))
+                {
+                    SecondDisplayImage = fullSecond;
+                }
+            }
+            finally
+            {
+                IsResolutionUpgradeInProgress = false;
+            }
+        }
+
+        public async Task<BitmapSource?> GetFullResolutionDisplayImageAsync()
+        {
+            var display = DisplayImage;
+            var image = CurrentImage;
+            if (display == null || image == null || !ImageService.IsReducedDecode(display))
+            {
+                return display;
+            }
+
+            return await _imageService.LoadImageAsync(image, null) ?? display;
+        }
+
+        private int? GetImageDecodeWidth(ImageInfo image)
+        {
+            if (IsMangaMode)
+            {
+                return _mangaDecodeWidth;
+            }
+
+            return image.SourceKind == ImageSourceKind.PdfPage
+                ? _pdfRenderTargetWidth
+                : null;
         }
 
         partial void OnCurrentFolderPathChanged(string value)
         {
+            OnPropertyChanged(nameof(CurrentFolderName));
             OnPropertyChanged(nameof(IsCurrentFolderBookmarked));
             OnPropertyChanged(nameof(IsCurrentFolderBookmarkAvailable));
         }
-        /// <summary>当前索引变化时触发 - 加载对应图片</summary>
         partial void OnCurrentIndexChanged(int value)
         {
-            // 如果抑制处理标志为真，则跳过
             if (_suppressIndexChangeHandling)
                 return;
-            // 检查索引有效性
             if (value < 0 || value >= Images.Count)
                 return;
 
             SyncSlideshowShufflePositionToIndex(value);
 
-            // 异步加载当前图片
             _ = LoadCurrentImage();
+            if (IsCurrentPdfDocument())
+            {
+                PrioritizeThumbnailLoading(GetCurrentThumbnailWindow());
+            }
         }
 
         partial void OnCurrentImageChanged(ImageInfo? value)
@@ -333,30 +458,21 @@ namespace ImageViewer.ViewModels
             }
         }
 
-        /// <summary>全屏状态变化时触发</summary>
         partial void OnIsFullScreenChanged(bool value)
         {
-            // 退出全屏时停止幻灯片
             if (!value)
             {
                 StopSlideShow();
             }
         }
 
-        #endregion
-
-        #region 命令
-
-
-
-        /// <summary>打开文件命令</summary>
         [RelayCommand]
         private async Task OpenFile()
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Filter = ImageService.OpenFileDialogFilter,
-                Title = "打开图片/压缩包"
+                Title = "開啟圖片/壓縮包"
             };
 
             if (dialog.ShowDialog() == true)
@@ -364,13 +480,12 @@ namespace ImageViewer.ViewModels
                 await LoadImageFromPath(dialog.FileName);
             }
         }
-        /// <summary>打开文件夹命令</summary>
         [RelayCommand]
         private async Task OpenFolder()
         {
             var dialog = new System.Windows.Forms.FolderBrowserDialog
             {
-                Description = "选择图片文件夹",
+                Description = "選擇圖片資料夾",
                 ShowNewFolderButton = false
             };
 
@@ -380,8 +495,6 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>跳转到第一张命令</summary>
         [RelayCommand]
         private void GoToFirst()
         {
@@ -391,8 +504,6 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>跳转到最后一张命令</summary>
         [RelayCommand]
         private void GoToLast()
         {
@@ -402,8 +513,6 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>前往上一张命令</summary>
         [RelayCommand]
         private void GoPrevious()
         {
@@ -416,7 +525,6 @@ namespace ImageViewer.ViewModels
                 return;
             }
 
-            // 双页模式下，如果当前不是宽图，则跳转2张
             var step = CurrentViewMode == ViewMode.DoublePage && !CurrentImage?.IsWide == true ? 2 : 1;
             var targetIndex = CurrentIndex - step;
             if (targetIndex < 0)
@@ -425,8 +533,6 @@ namespace ImageViewer.ViewModels
             CurrentIndex = targetIndex;
         }
 
-
-        /// <summary>前往下一张命令</summary>
         [RelayCommand]
         private void GoNext()
         {
@@ -439,7 +545,6 @@ namespace ImageViewer.ViewModels
                 return;
             }
 
-            // 双页模式下，如果当前不是宽图，则跳转2张
             var step = CurrentViewMode == ViewMode.DoublePage && !CurrentImage?.IsWide == true ? 2 : 1;
             var targetIndex = CurrentIndex + step;
             if (targetIndex >= Images.Count)
@@ -448,7 +553,6 @@ namespace ImageViewer.ViewModels
             CurrentIndex = targetIndex;
         }
 
-        /// <summary>跳转到指定索引命令</summary>
         [RelayCommand]
         private void GoToIndex(int index)
         {
@@ -458,51 +562,42 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>放大命令</summary>
         [RelayCommand]
         private void ZoomIn()
         {
-            // 漫画模式：最大 5 倍
             if (IsMangaMode)
             {
                 MangaZoomLevel = Math.Min(5.0, MangaZoomLevel * 1.25);
             }
             else
             {
-                // 普通模式：最大 5 倍，禁用适应窗口
                 ZoomLevel = Math.Min(5.0, ZoomLevel * 1.25);
                 FitToWindow = false;
             }
         }
-        /// <summary>缩小命令</summary>
         [RelayCommand]
         private void ZoomOut()
         {
             if (IsMangaMode)
             {
-                // 漫画模式：最小 0.1 倍
                 MangaZoomLevel = Math.Max(0.1, MangaZoomLevel / 1.25);
             }
             else
-            { // 普通模式：最小 0.1 倍，禁用适应窗口
+            {
                 ZoomLevel = Math.Max(0.1, ZoomLevel / 1.25);
                 FitToWindow = false;
             }
         }
 
-        /// <summary>适应窗口命令</summary>
         [RelayCommand]
         private void ZoomToFit()
         {
             if (IsMangaMode)
             {
-                // 漫画模式重置为 1.0
                 MangaZoomLevel = 1.0;
             }
             else
             {
-                // 普通模式启用适应窗口
                 ZoomLevel = 1.0;
                 FitToWindow = true;
             }
@@ -510,49 +605,38 @@ namespace ImageViewer.ViewModels
             PanY = 0;
         }
 
-
-        /// <summary>实际尺寸命令（100%）</summary>
         [RelayCommand]
         private void ZoomToActual()
         {
             if (IsMangaMode)
             {
-                // 漫画模式设为 1.0
                 MangaZoomLevel = 1.0;
             }
             else
             {
-                // 普通模式设为 1.0，禁用适应窗口
                 ZoomLevel = 1.0;
                 FitToWindow = false;
             }
         }
-        /// <summary>切换全屏命令</summary>
         [RelayCommand]
         private void ToggleFullScreen()
         {
             IsFullScreen = !IsFullScreen;
         }
 
-
-        // 切换适应窗口/原始尺寸的命令
         [RelayCommand]
         private void ToggleFitToActual()
         {
             if (FitToWindow)
             {
-                // 当前是适应窗口，切换到原始尺寸
                 ZoomToActual();
             }
             else
             {
-                // 当前是原始尺寸，切换到适应窗口
                 ZoomToFit();
             }
         }
 
-
-        /// <summary>切换查看模式命令</summary>
         [RelayCommand]
         private void ToggleViewMode()
         {
@@ -564,7 +648,6 @@ namespace ImageViewer.ViewModels
                 _ => ViewMode.Single
             };
 
-            // 切换模式时自动关闭瀑布流视图，避免视图互斥导致无法显示
             if (ShowWaterfallView)
             {
                 ShowWaterfallView = false;
@@ -573,21 +656,18 @@ namespace ImageViewer.ViewModels
             OnPropertyChanged(nameof(IsDoublePage));
             OnPropertyChanged(nameof(IsMangaMode));
             OnPropertyChanged(nameof(IsSingleMode));
-            // 漫画模式需要加载所有图片
             if (CurrentViewMode == ViewMode.Manga)
             {
 
-                // 重新加载当前图片附近的漫画页以适应新模式
                 _ = LoadMangaModeImages();
             }
-            //加载现在图片
             _ = LoadCurrentImage();
 
-            StatusMessage = $"已切换至 {CurrentViewMode switch
+            StatusMessage = $"已切換至 {CurrentViewMode switch
             {
-                ViewMode.Single => "单图模式",
-                ViewMode.Manga => "漫画模式",
-                ViewMode.DoublePage => "双页模式",
+                ViewMode.Single => "單圖模式",
+                ViewMode.Manga => "漫畫模式",
+                ViewMode.DoublePage => "雙頁模式",
                 _ => "未知模式"
             }}";
         }
@@ -597,7 +677,7 @@ namespace ImageViewer.ViewModels
         {
             if (!IsFolderPath(CurrentFolderPath))
             {
-                StatusMessage = "过滤仅对普通文件夹生效";
+                StatusMessage = "過濾僅對普通資料夾生效";
                 return;
             }
 
@@ -610,18 +690,44 @@ namespace ImageViewer.ViewModels
             if (Settings.FiltersEnabled)
             {
                 var hiddenCount = Math.Max(0, previousCount - Images.Count);
-                StatusMessage = $"过滤已启用：隐藏 {hiddenCount} 张";
+                StatusMessage = $"過濾已啟用：隱藏 {hiddenCount} 張";
             }
             else
             {
-                StatusMessage = "过滤已关闭";
+                StatusMessage = "過濾已關閉";
             }
+        }
+
+        [RelayCommand]
+        private void ToggleSharpen()
+        {
+            if (!Effects.SharpenEffect.IsAvailable)
+            {
+                StatusMessage = "銳化無法使用：顯示卡不支援銳化著色器";
+                return;
+            }
+
+            Settings.SharpenEnabled = !Settings.SharpenEnabled;
+            RequestSettingsSave();
+
+            if (!Settings.SharpenEnabled)
+            {
+                StatusMessage = "銳化已關閉";
+                return;
+            }
+
+            var scope = Settings.SharpenScope == SharpenScope.Always ? "一律" : "僅放大時";
+            var message = $"銳化已開啟（強度 {Math.Round(Settings.SharpenStrength * 100)}%，{scope}）";
+            if (IsMangaMode || ShowWaterfallView)
+            {
+                message += "；漫畫、瀑布流暫不套用";
+            }
+            StatusMessage = message;
         }
 
         [RelayCommand]
         private void SetViewMode(ViewMode mode)
         {
-            // 切换到指定模式时关闭瀑布流视图
             if (ShowWaterfallView)
             {
                 ShowWaterfallView = false;
@@ -639,7 +745,6 @@ namespace ImageViewer.ViewModels
 
             _ = LoadCurrentImage();
         }
-        /// <summary>切换幻灯片命令</summary>
         [RelayCommand]
         private void ToggleSlideShow()
         {
@@ -658,13 +763,13 @@ namespace ImageViewer.ViewModels
         {
             if (IsMangaAutoScrollActive)
             {
-                StopMangaAutoScroll("漫画自动滚动已暂停");
+                StopMangaAutoScroll("漫畫自動滾動已暫停");
                 return;
             }
 
             if (!HasImages || !IsMangaMode || ShowWaterfallView)
             {
-                StatusMessage = "漫画自动滚动仅在漫画模式可用";
+                StatusMessage = "漫畫自動滾動僅在漫畫模式可用";
                 return;
             }
 
@@ -674,7 +779,7 @@ namespace ImageViewer.ViewModels
             }
 
             IsMangaAutoScrollActive = true;
-            StatusMessage = "漫画自动滚动中...";
+            StatusMessage = "漫畫自動滾動中...";
         }
 
         public void StopMangaAutoScroll(string? statusMessage = null)
@@ -691,44 +796,38 @@ namespace ImageViewer.ViewModels
             }
         }
 
-        /// <summary>旋转90度命令</summary>
         [RelayCommand]
         private async Task RotateImage(double angle)
         {
-            if (DisplayImage != null)
+            var image = CurrentImage;
+            var source = await GetFullResolutionDisplayImageAsync();
+            if (source != null && ReferenceEquals(CurrentImage, image))
             {
-                DisplayImage = _imageService.RotateImage(DisplayImage, angle);
+                DisplayImage = _imageService.RotateImage(source, angle);
             }
         }
-        /// <summary>旋转90度命令</summary>
         [RelayCommand]
         private async Task Rotate90()
         {
-            // 瀑布流模式下，检查是否有选中的图片
             if (ShowWaterfallView)
             {
                 var selectedImages = Images.Where(img => img.IsSelected).ToList();
                 if (selectedImages.Count > 0)
                 {
-                    // 批量旋转选中的缩略图显示（不保存）
                     RotateSelectedThumbnails(selectedImages);
                     return;
                 }
             }
 
-            // 原有的单图旋转逻辑
             await RotateImage(90.0);
         }
 
-        // 批量旋转（记录角度）
         private void RotateSelectedThumbnails(List<ImageInfo> selectedImages)
         {
             foreach (var img in selectedImages)
             {
-                // 累加旋转角度
                 img.RotationAngle = (img.RotationAngle + 90) % 360;
 
-                // 如果有缩略图，立即旋转显示
                 if (img.Thumbnail != null)
                 {
                     img.Thumbnail = _imageService.RotateImage(img.Thumbnail, 90.0);
@@ -736,22 +835,17 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        // 修正批量旋转方法
         private async Task RotateSelectedImages(List<ImageInfo> selectedImages)
         {
             foreach (var img in selectedImages)
             {
                 try
                 {
-                    // 使用同步方法加载图片
                     var bitmap = _imageService.LoadImage(img.FilePath);
                     if (bitmap != null)
                     {
-                        // 旋转图片
                         var rotated = _imageService.RotateImage(bitmap, 90.0);
 
-                        // 在后台线程保存
                         await Task.Run(() => _imageService.SaveRotatedImage(img.FilePath, rotated));
 
                         await Application.Current.Dispatcher.InvokeAsync(() =>
@@ -762,18 +856,18 @@ namespace ImageViewer.ViewModels
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"旋转图片失败 {img.FileName}: {ex.Message}");
+                    Debug.WriteLine($"旋轉圖片失敗 {img.FileName}: {ex.Message}");
                 }
             }
         }
-        /// <summary>复制到剪贴板命令</summary>
         [RelayCommand]
-        private void CopyToClipboard()
+        private async Task CopyToClipboard()
         {
-            if (DisplayImage != null)
+            var image = await GetFullResolutionDisplayImageAsync();
+            if (image != null)
             {
-                Clipboard.SetImage(DisplayImage);
-                StatusMessage = "已复制到剪贴板";
+                Clipboard.SetImage(image);
+                StatusMessage = "已複製到剪貼簿";
             }
         }
 
@@ -793,7 +887,7 @@ namespace ImageViewer.ViewModels
             }
             if (CurrentImage == null || string.IsNullOrWhiteSpace(CurrentImage.FilePath) || !File.Exists(CurrentImage.FilePath))
             {
-                StatusMessage = "没有可分享的图片";
+                StatusMessage = "沒有可分享的圖片";
                 return;
             }
 
@@ -808,14 +902,14 @@ namespace ImageViewer.ViewModels
 
             if (!HasImages)
             {
-                StatusMessage = "没有可分享的图片";
+                StatusMessage = "沒有可分享的圖片";
                 return;
             }
 
             var files = Images.Select(i => i.FilePath).Where(File.Exists).ToList();
             if (files.Count == 0)
             {
-                StatusMessage = "没有可分享的图片";
+                StatusMessage = "沒有可分享的圖片";
                 return;
             }
 
@@ -828,20 +922,19 @@ namespace ImageViewer.ViewModels
             var selected = SelectedImages;
             if (selected.Count == 0)
             {
-                StatusMessage = "请先选择要打印的图片";
+                StatusMessage = "請先選擇要列印的圖片";
                 return;
             }
 
             BatchPrintRequested?.Invoke(this, selected);
         }
 
-
         private async Task ShareFilesAsync(IEnumerable<string> filePaths)
         {
             try
             {
                 IsSharing = true;
-                StatusMessage = "正在通过 LocalSend 分享...";
+                StatusMessage = "正在通過 LocalSend 分享...";
 
                 var result = await _localSendService.SendAsync(filePaths);
 
@@ -849,21 +942,21 @@ namespace ImageViewer.ViewModels
                 {
                     if (result.SkippedMissing > 0)
                     {
-                        StatusMessage = $"已调用 LocalSend 处理 {result.SentCount} 张，跳过 {result.SkippedMissing} 张缺失文件";
+                        StatusMessage = $"已呼叫 LocalSend 處理 {result.SentCount} 張，跳過 {result.SkippedMissing} 張缺失檔案";
                     }
                     else
                     {
-                        StatusMessage = $"已调用 LocalSend 处理 {result.SentCount} 张图片，如未自动发送请在 LocalSend 中确认";
+                        StatusMessage = $"已呼叫 LocalSend 處理 {result.SentCount} 張圖片，如未自動傳送請在 LocalSend 中確認";
                     }
                 }
                 else
                 {
-                    StatusMessage = $"分享失败: {result.ErrorMessage}";
+                    StatusMessage = $"分享失敗: {result.ErrorMessage}";
                 }
             }
             catch (Exception ex)
             {
-                StatusMessage = $"分享失败: {ex.Message}";
+                StatusMessage = $"分享失敗: {ex.Message}";
             }
             finally
             {
@@ -871,8 +964,6 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>在资源管理器中显示命令</summary>
         [RelayCommand]
         private void OpenInExplorer()
         {
@@ -909,7 +1000,7 @@ namespace ImageViewer.ViewModels
             }
             catch (Exception ex)
             {
-                StatusMessage = $"打开地图失败: {ex.Message}";
+                StatusMessage = $"開啟地圖失敗: {ex.Message}";
             }
         }
 
@@ -974,21 +1065,17 @@ namespace ImageViewer.ViewModels
         [RelayCommand]
         private void SetAsWallpaper()
         {
-            StatusMessage = "设置壁纸功能暂未实现";
+            StatusMessage = "設定桌布功能暫未實現";
         }
 
-
-        /// <summary>切换书签命令</summary>
         [RelayCommand]
         private void ToggleBookmark()
         {
-            // 瀑布流模式下，检查是否有选中的图片
             if (ShowWaterfallView)
             {
                 var selectedImages = Images.Where(img => img.IsSelected && !string.IsNullOrWhiteSpace(img.FilePath)).ToList();
                 if (selectedImages.Count > 0)
                 {
-                    // 批量收藏/取消收藏
                     bool shouldBookmark = selectedImages.Any(img => !img.IsBookmarked);
                     var selectedPaths = new HashSet<string>(selectedImages.Select(i => i.FilePath), StringComparer.OrdinalIgnoreCase);
 
@@ -1016,7 +1103,7 @@ namespace ImageViewer.ViewModels
                         }
 
                         AutoAddFavoriteFoldersForImages(selectedImages);
-                        StatusMessage = $"已收藏 {selectedImages.Count} 张";
+                        StatusMessage = $"已收藏 {selectedImages.Count} 張";
                     }
                     else
                     {
@@ -1028,7 +1115,7 @@ namespace ImageViewer.ViewModels
                         Settings.Bookmarks.RemoveAll(b => b.Type == BookmarkType.Image &&
                                                           !string.IsNullOrWhiteSpace(b.FilePath) &&
                                                           selectedPaths.Contains(b.FilePath));
-                        StatusMessage = $"已取消收藏 {selectedImages.Count} 张";
+                        StatusMessage = $"已取消收藏 {selectedImages.Count} 張";
                     }
 
                     Settings.Save();
@@ -1037,8 +1124,6 @@ namespace ImageViewer.ViewModels
                 }
             }
 
-
-
             if (CurrentImage != null)
             {
                 CurrentImage.IsBookmarked = !CurrentImage.IsBookmarked;
@@ -1046,7 +1131,6 @@ namespace ImageViewer.ViewModels
                 var bookmarkKey = CurrentImage.CacheKey;
                 if (CurrentImage.IsBookmarked)
                 {
-                    // 添加书签（检查是否已存在）
                     if (!Settings.Bookmarks.Any(b => b.Type == BookmarkType.Image && b.FilePath == bookmarkKey))
                     {
                         var displayName = CurrentImage.SourceKind == ImageSourceKind.PdfPage
@@ -1059,16 +1143,16 @@ namespace ImageViewer.ViewModels
                             Name = displayName,
                             Type = BookmarkType.Image,
                             SortKey = displayName,
-                            PageIndex = CurrentImage.PdfPageIndex // 保存页码
+                            PageIndex = CurrentImage.PdfPageIndex
                         });
                     }
                     AutoAddFavoriteFoldersForImages(new[] { CurrentImage });
-                    StatusMessage = "已添加书签";
+                    StatusMessage = "已新增書籤";
                 }
                 else
                 {
                     Settings.Bookmarks.RemoveAll(b => b.Type == BookmarkType.Image && b.FilePath == bookmarkKey);
-                    StatusMessage = "已移除书签";
+                    StatusMessage = "已移除書籤";
                 }
 
                 Settings.Save();
@@ -1193,7 +1277,7 @@ namespace ImageViewer.ViewModels
             var folderPath = GetCurrentFolderBookmarkPath();
             if (string.IsNullOrWhiteSpace(folderPath))
             {
-                StatusMessage = "当前没有可收藏的路径";
+                StatusMessage = "當前沒有可收藏的路徑";
                 return;
             }
 
@@ -1204,7 +1288,7 @@ namespace ImageViewer.ViewModels
                                                   string.Equals(b.FilePath, folderPath, StringComparison.OrdinalIgnoreCase));
                 Settings.Save();
                 RefreshBookmarkStates();
-                StatusMessage = "已取消收藏当前路径";
+                StatusMessage = "已取消收藏當前路徑";
                 return;
             }
 
@@ -1212,7 +1296,7 @@ namespace ImageViewer.ViewModels
             {
                 Settings.Save();
                 RefreshBookmarkStates();
-                StatusMessage = "已收藏当前路径";
+                StatusMessage = "已收藏當前路徑";
             }
         }
 
@@ -1361,7 +1445,6 @@ namespace ImageViewer.ViewModels
         private void ToggleSidebar()
         {
             Settings.ShowSidebar = !Settings.ShowSidebar;
-            // 侧边栏和瀑布流互斥
             if (Settings.ShowSidebar)
             {
                 ShowWaterfallView = false;
@@ -1372,7 +1455,6 @@ namespace ImageViewer.ViewModels
         private void ToggleWaterfallView()
         {
             ShowWaterfallView = !ShowWaterfallView;
-            // 瀑布流和侧边栏互斥
             if (ShowWaterfallView)
             {
                 Settings.ShowSidebar = false;
@@ -1391,21 +1473,21 @@ namespace ImageViewer.ViewModels
             var selected = SelectedImages;
             if (selected.Count == 0)
             {
-                StatusMessage = "没有可重命名的图片";
+                StatusMessage = "沒有可重新命名的圖片";
                 return;
             }
 
             var renamable = selected.Where(IsRenamableImage).ToList();
             if (renamable.Count == 0)
             {
-                StatusMessage = "压缩包内图片、PDF 页面不可重命名";
+                StatusMessage = "壓縮包內圖片、PDF 頁面不可重新命名";
                 return;
             }
 
             var skipped = selected.Count - renamable.Count;
             if (skipped > 0)
             {
-                StatusMessage = $"已跳过 {skipped} 张不可重命名的图片";
+                StatusMessage = $"已跳過 {skipped} 張不可重新命名的圖片";
             }
 
             BatchRenameRequested?.Invoke(this, renamable);
@@ -1417,14 +1499,14 @@ namespace ImageViewer.ViewModels
             var selected = SelectedImages;
             if (selected.Count == 0)
             {
-                StatusMessage = "没有可压缩的图片";
+                StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
             var eligible = selected.Where(IsZipEligibleImage).ToList();
             if (eligible.Count == 0)
             {
-                StatusMessage = "没有可压缩的图片";
+                StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
@@ -1486,7 +1568,7 @@ namespace ImageViewer.ViewModels
             var directory = Path.GetDirectoryName(oldPath);
             if (string.IsNullOrWhiteSpace(directory))
             {
-                StatusMessage = "文件路径无效";
+                StatusMessage = "檔案路徑無效";
                 return;
             }
 
@@ -1494,26 +1576,26 @@ namespace ImageViewer.ViewModels
             var baseName = NormalizeRenameFileName(RenameFileNameText, extension);
             if (string.IsNullOrWhiteSpace(baseName))
             {
-                StatusMessage = "文件名不能为空";
+                StatusMessage = "檔名不能為空";
                 return;
             }
 
             if (ContainsInvalidFileNameChars(baseName))
             {
-                StatusMessage = "文件名包含非法字符";
+                StatusMessage = "檔名包含非法字元";
                 return;
             }
 
             if (string.Equals(baseName, ".", StringComparison.Ordinal) ||
                 string.Equals(baseName, "..", StringComparison.Ordinal))
             {
-                StatusMessage = "文件名无效";
+                StatusMessage = "檔名無效";
                 return;
             }
 
             if (baseName.EndsWith(".", StringComparison.Ordinal))
             {
-                StatusMessage = "文件名不能以点结尾";
+                StatusMessage = "檔名不能以點結尾";
                 return;
             }
 
@@ -1526,7 +1608,7 @@ namespace ImageViewer.ViewModels
 
             if (File.Exists(newPath))
             {
-                StatusMessage = "已存在同名文件";
+                StatusMessage = "已存在同名檔案";
                 return;
             }
 
@@ -1536,17 +1618,17 @@ namespace ImageViewer.ViewModels
             }
             catch (Exception ex)
             {
-                StatusMessage = $"重命名失败: {ex.Message}";
+                StatusMessage = $"重新命名失敗: {ex.Message}";
                 return;
             }
 
             if (ApplyFileRename(image, oldPath, newPath))
             {
-                StatusMessage = $"已重命名: {image.FileName}";
+                StatusMessage = $"已重新命名: {image.FileName}";
             }
             else
             {
-                StatusMessage = $"文件已重命名并被过滤: {Path.GetFileName(newPath)}";
+                StatusMessage = $"檔案已重新命名並被過濾: {Path.GetFileName(newPath)}";
             }
 
             IsRenamingFileName = false;
@@ -1562,33 +1644,33 @@ namespace ImageViewer.ViewModels
         {
             if (images == null || images.Count == 0)
             {
-                StatusMessage = "没有可重命名的图片";
+                StatusMessage = "沒有可重新命名的圖片";
                 return;
             }
 
             var targets = images.Where(IsRenamableImage).ToList();
             if (targets.Count == 0)
             {
-                StatusMessage = "没有可重命名的图片";
+                StatusMessage = "沒有可重新命名的圖片";
                 return;
             }
 
             if (startNumber < 0)
             {
-                StatusMessage = "起始序号无效";
+                StatusMessage = "起始序號無效";
                 return;
             }
 
             if (numberPadding < 0 || numberPadding > 8)
             {
-                StatusMessage = "序号位数无效";
+                StatusMessage = "序號位數無效";
                 return;
             }
 
             var safePrefix = prefix ?? string.Empty;
             if (ContainsInvalidFileNameChars(safePrefix))
             {
-                StatusMessage = "前缀包含非法字符";
+                StatusMessage = "字首包含非法字元";
                 return;
             }
 
@@ -1599,7 +1681,7 @@ namespace ImageViewer.ViewModels
                 var directory = Path.GetDirectoryName(image.FilePath);
                 if (string.IsNullOrWhiteSpace(directory))
                 {
-                    StatusMessage = "文件路径无效";
+                    StatusMessage = "檔案路徑無效";
                     return;
                 }
 
@@ -1608,26 +1690,26 @@ namespace ImageViewer.ViewModels
                 var baseName = NormalizeRenameFileName(safePrefix + sequenceText, extension);
                 if (string.IsNullOrWhiteSpace(baseName))
                 {
-                    StatusMessage = "文件名不能为空";
+                    StatusMessage = "檔名不能為空";
                     return;
                 }
 
                 if (ContainsInvalidFileNameChars(baseName))
                 {
-                    StatusMessage = "文件名包含非法字符";
+                    StatusMessage = "檔名包含非法字元";
                     return;
                 }
 
                 if (string.Equals(baseName, ".", StringComparison.Ordinal) ||
                     string.Equals(baseName, "..", StringComparison.Ordinal))
                 {
-                    StatusMessage = "文件名无效";
+                    StatusMessage = "檔名無效";
                     return;
                 }
 
                 if (baseName.EndsWith(".", StringComparison.Ordinal))
                 {
-                    StatusMessage = "文件名不能以点结尾";
+                    StatusMessage = "檔名不能以點結尾";
                     return;
                 }
 
@@ -1641,7 +1723,7 @@ namespace ImageViewer.ViewModels
             {
                 if (!newPathSet.Add(item.NewPath))
                 {
-                    StatusMessage = "批量重命名失败: 目标文件名重复";
+                    StatusMessage = "批次重新命名失敗: 目標檔名重複";
                     return;
                 }
             }
@@ -1661,7 +1743,7 @@ namespace ImageViewer.ViewModels
 
                 if (File.Exists(item.NewPath) && !pathsToBeFreed.Contains(item.NewPath))
                 {
-                    StatusMessage = "已存在同名文件";
+                    StatusMessage = "已存在同名檔案";
                     return;
                 }
             }
@@ -1672,7 +1754,7 @@ namespace ImageViewer.ViewModels
 
             if (itemsToRename.Count == 0)
             {
-                StatusMessage = "文件名无变化";
+                StatusMessage = "檔名無變化";
                 return;
             }
 
@@ -1701,11 +1783,11 @@ namespace ImageViewer.ViewModels
                     ApplyFileRename(item.Image, item.OldPath, item.NewPath);
                 }
 
-                StatusMessage = $"已批量重命名 {itemsToRename.Count} 张";
+                StatusMessage = $"已批次重新命名 {itemsToRename.Count} 張";
             }
             catch (Exception ex)
             {
-                StatusMessage = $"批量重命名失败: {ex.Message}";
+                StatusMessage = $"批次重新命名失敗: {ex.Message}";
             }
             finally
             {
@@ -1723,20 +1805,20 @@ namespace ImageViewer.ViewModels
         {
             if (images == null || images.Count == 0)
             {
-                StatusMessage = "没有可压缩的图片";
+                StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(zipPath))
             {
-                StatusMessage = "压缩包路径无效";
+                StatusMessage = "壓縮包路徑無效";
                 return;
             }
 
             var targets = images.Where(IsZipEligibleImage).ToList();
             if (targets.Count == 0)
             {
-                StatusMessage = "没有可压缩的图片";
+                StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
@@ -1777,7 +1859,7 @@ namespace ImageViewer.ViewModels
             }
             catch (Exception ex)
             {
-                StatusMessage = $"批量压缩失败: {ex.Message}";
+                StatusMessage = $"批次壓縮失敗: {ex.Message}";
                 return;
             }
 
@@ -1794,15 +1876,15 @@ namespace ImageViewer.ViewModels
                 {
                 }
 
-                StatusMessage = "没有可压缩的图片";
+                StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
             var totalSkipped = skippedCount + skippedMissing;
             var archiveName = Path.GetFileName(zipPath);
             StatusMessage = totalSkipped > 0
-                ? $"已创建压缩包: {archiveName}，已跳过 {totalSkipped} 张"
-                : $"已创建压缩包: {archiveName}";
+                ? $"已建立壓縮包: {archiveName}，已跳過 {totalSkipped} 張"
+                : $"已建立壓縮包: {archiveName}";
         }
 
         private static bool IsRenamableImage(ImageInfo image)
@@ -1915,16 +1997,12 @@ namespace ImageViewer.ViewModels
             return candidate;
         }
 
-        /// <summary>
-        /// 从瀑布流选择图片并切换到单图模式
-        /// </summary>
         [RelayCommand]
         private async Task SelectFromWaterfall(int index)
         {
             if (index < 0 || index >= Images.Count)
                 return;
 
-            // 手动设置索引并避免触发重复加载
             try
             {
                 _suppressIndexChangeHandling = true;
@@ -1935,15 +2013,14 @@ namespace ImageViewer.ViewModels
                 _suppressIndexChangeHandling = false;
             }
 
-            // 切回单图模式
             CurrentViewMode = ViewMode.Single;
             OnPropertyChanged(nameof(IsDoublePage));
             OnPropertyChanged(nameof(IsMangaMode));
             OnPropertyChanged(nameof(IsSingleMode));
 
-            // 先把目标图片加载好，再关闭瀑布流，避免先显示上一张的闪烁
             await LoadCurrentImage();
             ShowWaterfallView = false;
+            ReturnToWaterfallOnEscape = true;
         }
 
         [RelayCommand]
@@ -1958,8 +2035,6 @@ namespace ImageViewer.ViewModels
             Settings.ShowStatusBar = !Settings.ShowStatusBar;
         }
 
-
-        /// <summary>删除图片命令</summary>
         [RelayCommand]
         private async Task DeleteImage()
         {
@@ -2001,21 +2076,18 @@ namespace ImageViewer.ViewModels
                                  .Where(x => x.img.IsSelected && File.Exists(x.img.FilePath))
                                  .ToList();
 
-            // 如果有多选，优先删除多选
             if (selected.Count > 0)
             {
                 var result = MessageBox.Show(
-                    $"确定要删除选中的 {selected.Count} 张图片吗？",
-                    "确认删除",
+                    $"確定要刪除選中的 {selected.Count} 張圖片嗎？",
+                    "確認刪除",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
-
 
                 if (result == MessageBoxResult.Yes)
                 {
                     try
                     {
-                        // 按索引倒序删除，避免位移
                         foreach (var item in selected.OrderByDescending(x => x.idx))
                         {
                             Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
@@ -2026,11 +2098,11 @@ namespace ImageViewer.ViewModels
                         }
 
                         await RefreshAfterDeleteAsync(CurrentIndex);
-                        StatusMessage = "已删除到回收站";
+                        StatusMessage = "已刪除到回收站";
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show($"删除失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        MessageBox.Show($"刪除失敗: {ex.Message}", "錯誤", MessageBoxButton.OK, MessageBoxImage.Error);
                     }
                 }
                 return;
@@ -2038,21 +2110,21 @@ namespace ImageViewer.ViewModels
 
             if (CurrentImage == null)
             {
-                StatusMessage = "没有可删除的图片";
+                StatusMessage = "沒有可刪除的圖片";
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(CurrentImage.FilePath) || !File.Exists(CurrentImage.FilePath))
             {
-                StatusMessage = "文件不存在，无法删除";
+                StatusMessage = "檔案不存在，無法刪除";
                 return;
             }
 
             var current = CurrentImage;
             var currentIndex = CurrentIndex;
             var confirmSingle = MessageBox.Show(
-                $"确定要删除当前图片“{current.FileName}”吗？",
-                "确认删除",
+                $"確定要刪除當前圖片“{current.FileName}”嗎？",
+                "確認刪除",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
 
@@ -2078,11 +2150,11 @@ namespace ImageViewer.ViewModels
                 }
 
                 await RefreshAfterDeleteAsync(currentIndex);
-                StatusMessage = "已删除到回收站";
+                StatusMessage = "已刪除到回收站";
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"删除失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"刪除失敗: {ex.Message}", "錯誤", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -2093,25 +2165,25 @@ namespace ImageViewer.ViewModels
 
             if (image == null)
             {
-                message = "没有可重命名的图片";
+                message = "沒有可重新命名的圖片";
                 return false;
             }
 
             if (image.SourceKind != ImageSourceKind.File)
             {
-                message = "压缩包内图片、PDF 页面不可重命名";
+                message = "壓縮包內圖片、PDF 頁面不可重新命名";
                 return false;
             }
 
             if (string.IsNullOrWhiteSpace(image.FilePath))
             {
-                message = "文件路径无效";
+                message = "檔案路徑無效";
                 return false;
             }
 
             if (!File.Exists(image.FilePath))
             {
-                message = "文件不存在";
+                message = "檔案不存在";
                 return false;
             }
 
@@ -2270,19 +2342,30 @@ namespace ImageViewer.ViewModels
             UpdateEmptyState();
         }
 
-        #endregion
-
-            #region  图片加载
-
-
-            /// <summary>
-            /// 从文件路径加载图片
-            /// </summary>
         public async Task LoadImageFromPath(string filePath)
         {
+            await _openPathGate.WaitAsync();
+            try
+            {
+                await LoadImageFromPathCore(filePath);
+            }
+            finally
+            {
+                _openPathGate.Release();
+            }
+        }
+
+        private async Task LoadImageFromPathCore(string filePath)
+        {
+            filePath = Path.GetFullPath(filePath);
             if (!File.Exists(filePath))
             {
-                MessageBox.Show("文件不存在", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show("檔案不存在", "錯誤", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            if (IsAlreadyShowingPath(filePath))
+            {
                 return;
             }
 
@@ -2295,15 +2378,7 @@ namespace ImageViewer.ViewModels
             if (ImageService.IsSupportedArchive(filePath))
             {
                 await LoadArchive(filePath);
-
-                Settings.RecentFiles.Remove(filePath);
-                Settings.RecentFiles.Insert(0, filePath);
-                if (Settings.RecentFiles.Count > 20)
-                {
-                    Settings.RecentFiles = Settings.RecentFiles.Take(20).ToList();
-                }
-                Settings.Save();
-
+                AddToRecentFiles(filePath);
                 return;
             }
 
@@ -2311,19 +2386,27 @@ namespace ImageViewer.ViewModels
             if (string.IsNullOrEmpty(folder)) return;
 
             await LoadFolder(folder, filePath);
-
-            Settings.RecentFiles.Remove(filePath);
-            Settings.RecentFiles.Insert(0, filePath);
-            if (Settings.RecentFiles.Count > 20)
-            {
-                Settings.RecentFiles = Settings.RecentFiles.Take(20).ToList();
-            }
-            Settings.Save();
+            AddToRecentFiles(filePath);
         }
 
+        private bool IsAlreadyShowingPath(string filePath)
+        {
+            if (CurrentImage?.SourceKind == ImageSourceKind.File &&
+                string.Equals(CurrentImage.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
 
+            if (CurrentImage?.SourceKind == ImageSourceKind.ZipEntry &&
+                string.Equals(CurrentImage.ArchivePath, filePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
 
-        //提取添加最近文件
+            return (ImageService.IsSupportedPdf(filePath) || ImageService.IsSupportedArchive(filePath)) &&
+                   string.Equals(CurrentFolderPath, filePath, StringComparison.OrdinalIgnoreCase);
+        }
+
         private void AddToRecentFiles(string filePath)
         {
             Settings.RecentFiles.Remove(filePath);
@@ -2332,7 +2415,13 @@ namespace ImageViewer.ViewModels
             {
                 Settings.RecentFiles = Settings.RecentFiles.Take(20).ToList();
             }
-            Settings.Save();
+            RequestSettingsSave();
+        }
+
+        private void RequestSettingsSave()
+        {
+            _settingsSaveTimer.Stop();
+            _settingsSaveTimer.Start();
         }
         public async Task LoadPdf(string pdfPath)
         {
@@ -2341,9 +2430,13 @@ namespace ImageViewer.ViewModels
             try
             {
                 IsBusyLoading = true;
-                StatusMessage = "正在加载 PDF...";
+                StatusMessage = "正在載入 PDF...";
 
                 _thumbnailCts?.Cancel();
+                lock (_thumbnailPriorityLock)
+                {
+                    _thumbnailPriorityKeys.Clear();
+                }
 
                 if (!string.IsNullOrWhiteSpace(CurrentFolderPath) && ImageService.IsSupportedPdf(CurrentFolderPath))
                 {
@@ -2355,7 +2448,7 @@ namespace ImageViewer.ViewModels
 
                 _fileWatcher.StopWatching();
 
-                Images.Clear();
+                Images = new ObservableCollection<ImageInfo>();
                 CurrentImage = null;
                 DisplayImage = null;
                 SecondImage = null;
@@ -2368,10 +2461,7 @@ namespace ImageViewer.ViewModels
                     pageList.AddRange(_imageService.ScanPdf(pdfPath));
                 });
 
-                foreach (var page in pageList)
-                {
-                    Images.Add(page);
-                }
+                Images = new ObservableCollection<ImageInfo>(pageList);
 
                 CurrentFolderPath = pdfPath;
 
@@ -2379,12 +2469,13 @@ namespace ImageViewer.ViewModels
                 {
                     var targetIndex = 0;
 
-                    // 恢复上次阅读位置
                     if (Settings.RememberReadingPosition &&
                         Settings.ReadingPositions.TryGetValue(pdfPath, out var lastIndex))
                     {
                         targetIndex = Math.Min(lastIndex, Images.Count - 1);
                     }
+
+                    PrepareMangaReadingRatio(pdfPath, targetIndex, restored: true);
 
                     try
                     {
@@ -2404,27 +2495,24 @@ namespace ImageViewer.ViewModels
                     OnPropertyChanged(nameof(PositionText));
                     UpdateEmptyState();
 
-                    StatusMessage = $"已加载 PDF，共 {Images.Count} 页，正在生成缩略图...";
-                    _ = LoadThumbnailsAsync();
+                    StatusMessage = $"已載入 PDF，共 {Images.Count} 頁";
+                    PrioritizeThumbnailLoading(GetCurrentThumbnailWindow());
                 }
                 else
                 {
-                    StatusMessage = "PDF 中没有可显示的页面";
+                    StatusMessage = "PDF 中沒有可顯示的頁面";
                     IsBusyLoading = false;
                     UpdateEmptyState();
                 }
             }
             catch (Exception ex)
             {
-                StatusMessage = $"加载 PDF 失败: {ex.Message}";
+                StatusMessage = $"載入 PDF 失敗: {ex.Message}";
                 IsBusyLoading = false;
                 UpdateEmptyState();
             }
         }
 
-        /// <summary>
-        /// 加载压缩包中的所有图片
-        /// </summary>
         public async Task LoadArchive(string archivePath)
         {
             if (!File.Exists(archivePath)) return;
@@ -2442,11 +2530,11 @@ namespace ImageViewer.ViewModels
 
                 if (Settings.ArchiveLoadStrategy == ArchiveLoadStrategy.TempExtractLru)
                 {
-                    StatusMessage = "正在扫描压缩包（临时目录缓存/LRU）...";
+                    StatusMessage = "正在掃描壓縮包（臨時目錄快取/LRU）...";
                 }
                 else
                 {
-                    StatusMessage = "正在扫描压缩包...";
+                    StatusMessage = "正在掃描壓縮包...";
                 }
 
                 _preloadCts?.Cancel();
@@ -2467,10 +2555,7 @@ namespace ImageViewer.ViewModels
                     imageList.AddRange(_imageService.ScanArchive(archivePath));
                 });
 
-                foreach (var img in imageList)
-                {
-                    Images.Add(img);
-                }
+                Images = new ObservableCollection<ImageInfo>(imageList);
 
                 CurrentFolderPath = archivePath;
 
@@ -2483,6 +2568,8 @@ namespace ImageViewer.ViewModels
                     {
                         targetIndex = Math.Min(lastIndex, Images.Count - 1);
                     }
+
+                    PrepareMangaReadingRatio(archivePath, targetIndex, restored: true);
 
                     try
                     {
@@ -2508,7 +2595,7 @@ namespace ImageViewer.ViewModels
 
                         IsBusyLoading = false;
                         UpdateEmptyState();
-                        StatusMessage = "已取消输入密码";
+                        StatusMessage = "已取消輸入密碼";
                         return;
                     }
                     RefreshViewStateAfterLoad();
@@ -2518,37 +2605,33 @@ namespace ImageViewer.ViewModels
                     OnPropertyChanged(nameof(PositionText));
                     UpdateEmptyState();
 
-                    StatusMessage = $"已加载 {Images.Count} 张图片，正在生成缩略图...";
+                    StatusMessage = $"已載入 {Images.Count} 張圖片，正在生成縮圖...";
                     _ = LoadThumbnailsAsync();
                 }
                 else
                 {
-                    StatusMessage = "压缩包中没有图片";
+                    StatusMessage = "壓縮包中沒有圖片";
                     IsBusyLoading = false;
                     UpdateEmptyState();
                 }
             }
             catch (OperationCanceledException)
             {
-                StatusMessage = "加载已取消";
+                StatusMessage = "載入已取消";
                 IsBusyLoading = false;
                 UpdateEmptyState();
             }
             catch (Exception ex)
             {
-                StatusMessage = $"加载失败: {ex.Message}";
+                StatusMessage = $"載入失敗: {ex.Message}";
                 IsBusyLoading = false;
                 UpdateEmptyState();
             }
         }
 
-        /// <summary>
-        /// 加载文件夹中的所有图片
-        /// </summary>
         public async Task LoadFolder(string folderPath, string? preferredFilePath = null)
         {
             if (!Directory.Exists(folderPath)) return;
-
 
             try
             {
@@ -2558,17 +2641,13 @@ namespace ImageViewer.ViewModels
                     _imageService.ClosePdf(CurrentFolderPath);
                 }
 
-
                 IsBusyLoading = true;
-                StatusMessage = "正在扫描文件夹...";
+                StatusMessage = "正在掃描資料夾...";
 
-                // 取消之前的加载任务
                 _preloadCts?.Cancel();
                 _preloadCts = new CancellationTokenSource();
 
-                // 停止文件监视
                 _fileWatcher.StopWatching();
-                // 清空当前列表
                 Images.Clear();
                 CurrentImage = null;
                 DisplayImage = null;
@@ -2576,27 +2655,28 @@ namespace ImageViewer.ViewModels
                 SecondDisplayImage = null;
                 CurrentIndex = -1;
 
+                var includeSubfolders = Settings.ScanSubfoldersEnabled;
+                var maxSubfolderDepth = Settings.ScanSubfoldersDepth;
+                var filterOptions = GetFilterOptions();
+                var scanTask = Task.Run(() => _imageService.ScanFolder(
+                    folderPath,
+                    includeSubfolders: includeSubfolders,
+                    maxSubfolderDepth: maxSubfolderDepth,
+                    filterOptions: filterOptions).ToList());
 
-
-                 var imageList = new List<ImageInfo>();
-                 await Task.Run(() =>
-                 {
-                     imageList.AddRange(_imageService.ScanFolder(
-                         folderPath,
-                         includeSubfolders: Settings.ScanSubfoldersEnabled,
-                         maxSubfolderDepth: Settings.ScanSubfoldersDepth,
-                         filterOptions: GetFilterOptions()));
-                 });
-
-                foreach (var img in imageList)
+                if (!string.IsNullOrWhiteSpace(preferredFilePath) &&
+                    ImageService.IsSupportedImage(preferredFilePath) &&
+                    File.Exists(preferredFilePath))
                 {
-                    Images.Add(img);
+                    await ShowPreferredImageBeforeScanAsync(folderPath, preferredFilePath, scanTask);
                 }
 
+                var imageList = await scanTask;
+
+                Images = new ObservableCollection<ImageInfo>(imageList);
 
                 CurrentFolderPath = folderPath;
 
-                 // 启动文件监视
                 _fileWatcher.WatchFolder(
                     folderPath,
                     includeSubfolders: Settings.ScanSubfoldersEnabled,
@@ -2618,12 +2698,13 @@ namespace ImageViewer.ViewModels
                         }
                     }
 
-                    // 恢复上次浏览位置
                     if (!hasPreferredIndex && Settings.RememberReadingPosition &&
                         Settings.ReadingPositions.TryGetValue(folderPath, out var lastIndex))
                     {
                         targetIndex = Math.Min(lastIndex, Images.Count - 1);
                     }
+
+                    PrepareMangaReadingRatio(folderPath, targetIndex, restored: !hasPreferredIndex);
 
                     try
                     {
@@ -2635,23 +2716,18 @@ namespace ImageViewer.ViewModels
                         _suppressIndexChangeHandling = false;
                     }
 
-                    // ✓ 加载第一张图后立即放开界面
                     await LoadCurrentImage();
                     RefreshViewStateAfterLoad();
 
-                    // ✓ 提前放开界面，用户可以立即操作
                     IsBusyLoading = false;
                     OnPropertyChanged(nameof(HasImages));
                     OnPropertyChanged(nameof(PositionText));
                     UpdateEmptyState();
 
-                    // ✓ 在后台加载缩略图，不阻塞界面
-                    StatusMessage = $"已加载 {Images.Count} 张图片，正在生成缩略图...";
+                    StatusMessage = $"已載入 {Images.Count} 張圖片，正在生成縮圖...";
 
-                    // 在后台加载缩略图
-                    _ = LoadThumbnailsAsync(); // 不等待完成
+                    _ = LoadThumbnailsAsync();
 
-                    // 将文件夹添加到最近打开列表
                     if (!Settings.RecentFiles.Contains(folderPath))
                     {
                         Settings.RecentFiles.Insert(0, folderPath);
@@ -2664,19 +2740,61 @@ namespace ImageViewer.ViewModels
                 }
                 else
                 {
-                    StatusMessage = "文件夹中没有图片";
+                    StatusMessage = "資料夾中沒有圖片";
                     IsBusyLoading = false;
                     UpdateEmptyState();
                 }
             }
             catch (Exception ex)
             {
-                StatusMessage = $"加载失败: {ex.Message}";
+                StatusMessage = $"載入失敗: {ex.Message}";
                 IsBusyLoading = false;
                 UpdateEmptyState();
             }
         }
 
+        private async Task ShowPreferredImageBeforeScanAsync(
+            string folderPath,
+            string preferredFilePath,
+            Task scanTask)
+        {
+            var earlyImage = ImageInfo.FromFile(preferredFilePath);
+            CurrentFolderPath = folderPath;
+            Images = new ObservableCollection<ImageInfo>(new[] { earlyImage });
+
+            try
+            {
+                _suppressIndexChangeHandling = true;
+                CurrentIndex = 0;
+            }
+            finally
+            {
+                _suppressIndexChangeHandling = false;
+            }
+
+            try
+            {
+                _suppressReadingPositionSave = true;
+                await LoadCurrentImage();
+            }
+            finally
+            {
+                _suppressReadingPositionSave = false;
+            }
+
+            if (DisplayImage == null || scanTask.IsCompleted ||
+                !ReferenceEquals(CurrentImage, earlyImage))
+            {
+                return;
+            }
+
+            RefreshViewStateAfterLoad();
+            IsBusyLoading = false;
+            OnPropertyChanged(nameof(HasImages));
+            OnPropertyChanged(nameof(PositionText));
+            UpdateEmptyState();
+            StatusMessage = "正在掃描資料夾...";
+        }
 
         private void RefreshViewStateAfterLoad()
         {
@@ -2685,7 +2803,6 @@ namespace ImageViewer.ViewModels
                 return;
             }
 
-            // Force view-related bindings to re-evaluate after a new load.
             OnPropertyChanged(nameof(CurrentViewMode));
             OnPropertyChanged(nameof(IsDoublePage));
             OnPropertyChanged(nameof(IsMangaMode));
@@ -2694,30 +2811,37 @@ namespace ImageViewer.ViewModels
 
         }
 
-        /// <summary>
-        /// 异步加载所有缩略图
-        /// </summary>
         private async Task LoadThumbnailsAsync()
         {
-            // 取消之前的缩略图加载
             _thumbnailCts?.Cancel();
             _thumbnailCts = new CancellationTokenSource();
             var token = _thumbnailCts.Token;
 
             try
             {
+                HashSet<string> priorityKeys;
+                lock (_thumbnailPriorityLock)
+                {
+                    priorityKeys = new HashSet<string>(_thumbnailPriorityKeys, StringComparer.Ordinal);
+                }
+
                 var pendingImages = Images
-                    .Where(image => image.Thumbnail == null)
+                    .Select((image, index) => new { Image = image, Index = index })
+                    .Where(item => item.Image.Thumbnail == null)
+                    .OrderBy(item => priorityKeys.Contains(item.Image.CacheKey) ? 0 : 1)
+                    .ThenBy(item => CurrentIndex >= 0 ? Math.Abs(item.Index - CurrentIndex) : item.Index)
+                    .ThenBy(item => item.Index)
+                    .Select(item => item.Image)
                     .ToList();
 
                 if (pendingImages.Count == 0)
                 {
-                    StatusMessage = $"{Images.Count} 张图片已就绪";
+                    StatusMessage = $"{Images.Count} 張圖片已就緒";
                     return;
                 }
 
                 var nextIndex = new[] { -1 };
-                var workerCount = Math.Min(4, pendingImages.Count);
+                var workerCount = Math.Min(2, pendingImages.Count);
                 var tasks = Enumerable.Range(0, workerCount)
                     .Select(_ => LoadThumbnailWorkerAsync(pendingImages, token, nextIndex));
 
@@ -2725,12 +2849,134 @@ namespace ImageViewer.ViewModels
 
                 if (!token.IsCancellationRequested)
                 {
-                    StatusMessage = $"{Images.Count} 张图片已就绪";
+                    StatusMessage = $"{Images.Count} 張圖片已就緒";
                 }
             }
             catch (OperationCanceledException)
             {
-                // 加载被取消，正常情况
+            }
+        }
+
+        public void PrioritizeThumbnailLoading(IReadOnlyList<ImageInfo> visibleImages)
+        {
+            if (visibleImages.Count == 0)
+            {
+                return;
+            }
+
+            var keys = visibleImages
+                .Where(image => image.Thumbnail == null)
+                .Select(image => image.CacheKey)
+                .ToHashSet(StringComparer.Ordinal);
+
+            if (keys.Count == 0)
+            {
+                return;
+            }
+
+            lock (_thumbnailPriorityLock)
+            {
+                if (_thumbnailPriorityKeys.SetEquals(keys))
+                {
+                    return;
+                }
+
+                _thumbnailPriorityKeys = keys;
+            }
+
+            _ = LoadPriorityThumbnailsAsync(visibleImages);
+        }
+
+        private bool IsCurrentPdfDocument()
+        {
+            return !string.IsNullOrWhiteSpace(CurrentFolderPath) &&
+                   ImageService.IsSupportedPdf(CurrentFolderPath);
+        }
+
+        private IReadOnlyList<ImageInfo> GetCurrentThumbnailWindow()
+        {
+            if (Images.Count == 0)
+            {
+                return Array.Empty<ImageInfo>();
+            }
+
+            var center = Math.Clamp(CurrentIndex, 0, Images.Count - 1);
+            var start = Math.Max(0, center - 3);
+            var end = Math.Min(Images.Count - 1, center + 3);
+            return Images.Skip(start).Take(end - start + 1).ToList();
+        }
+
+        private async Task LoadPriorityThumbnailsAsync(IReadOnlyList<ImageInfo> visibleImages)
+        {
+            var pendingImages = visibleImages
+                .Where(image => image.Thumbnail == null)
+                .Distinct()
+                .Where(image =>
+                {
+                    lock (_thumbnailPriorityLock)
+                    {
+                        return _activePriorityThumbnailKeys.Add(image.CacheKey);
+                    }
+                })
+                .OrderBy(image => CurrentIndex >= 0 ? Math.Abs(Images.IndexOf(image) - CurrentIndex) : 0)
+                .ToList();
+
+            if (pendingImages.Count == 0)
+            {
+                return;
+            }
+
+            var token = _thumbnailCts?.Token ?? CancellationToken.None;
+
+            try
+            {
+                var tasks = pendingImages.Select(async image =>
+                {
+                    try
+                    {
+                        var priority = image.SourceKind == ImageSourceKind.PdfPage
+                            ? PdfRenderPriority.High
+                            : PdfRenderPriority.Thumbnail;
+                        var thumbnail = await _imageService.LoadThumbnailAsync(
+                            image,
+                            Settings.ThumbnailSize,
+                            token,
+                            priority);
+                        if (thumbnail != null && !token.IsCancellationRequested)
+                        {
+                            await Application.Current.Dispatcher.InvokeAsync(() =>
+                            {
+                                image.Thumbnail = thumbnail;
+                                RecordOriginalSize(image, thumbnail);
+                            }, DispatcherPriority.Background);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        lock (_thumbnailPriorityLock)
+                        {
+                            _activePriorityThumbnailKeys.Remove(image.CacheKey);
+                        }
+                    }
+                });
+
+                await Task.WhenAll(tasks);
+            }
+            finally
+            {
+                lock (_thumbnailPriorityLock)
+                {
+                    foreach (var image in pendingImages)
+                    {
+                        _activePriorityThumbnailKeys.Remove(image.CacheKey);
+                    }
+                }
             }
         }
 
@@ -2762,6 +3008,7 @@ namespace ImageViewer.ViewModels
                         await Application.Current.Dispatcher.InvokeAsync(() =>
                         {
                             image.Thumbnail = thumbnail;
+                            RecordOriginalSize(image, thumbnail);
                         }, DispatcherPriority.Background);
                     }
                 }
@@ -2771,15 +3018,10 @@ namespace ImageViewer.ViewModels
                 }
                 catch
                 {
-                    // 忽略单个缩略图加载失败，不影响其他缩略图
                 }
             }
         }
 
-
-        /// <summary>
-        /// 加载当前图片
-        /// </summary>
         private async Task LoadCurrentImage()
         {
             if (CurrentIndex < 0 || CurrentIndex >= Images.Count)
@@ -2792,14 +3034,11 @@ namespace ImageViewer.ViewModels
             try
             {
 
-
                 IsImageLoading = true;
 
-                // 取消之前的加载
                 _preloadCts?.Cancel();
                 _preloadCts = new CancellationTokenSource();
 
-                // 更新所有图片的当前状态
                 foreach (var img in Images)
                 {
                     img.IsCurrent = false;
@@ -2807,34 +3046,48 @@ namespace ImageViewer.ViewModels
                 CurrentImage = targetImage;
                 targetImage.IsCurrent = true;
 
-                // 检查书签状态
                 targetImage.IsBookmarked = Settings.Bookmarks.Any(b => b.Type == BookmarkType.Image &&
                                                                        b.FilePath == targetImage.CacheKey);
 
-                // 在后台加载新图，但不立即替换
-                int? maxSize = null;
-                 if (IsMangaMode)
+                 var loadToken = _preloadCts.Token;
+                 ImageInfo? doublePageCandidate = null;
+                 Task<BitmapSource?>? doublePageLoadTask = null;
+                 if (CurrentViewMode == ViewMode.DoublePage && !targetImage.IsWide && targetIndex < Images.Count - 1)
                  {
-                     maxSize = Math.Max(400, Settings.MangaDecodeWidth);
+                     doublePageCandidate = Images[targetIndex + 1];
+
+                     if (!doublePageCandidate.IsWide)
+                     {
+                         doublePageLoadTask = LoadDisplayImageAsync(
+                             doublePageCandidate,
+                             loadToken,
+                             PdfRenderPriority.Normal);
+                     }
                  }
 
-                 var loadToken = _preloadCts.Token;
-                 var newDisplay = await _imageService.LoadImageAsync(targetImage, maxSize, loadToken);
+                 var newDisplay = await LoadDisplayImageAsync(
+                     targetImage,
+                     loadToken,
+                     PdfRenderPriority.High);
+                 if (doublePageLoadTask != null)
+                 {
+                     await doublePageLoadTask;
+                 }
+
                  if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
                  {
                      return;
                  }
 
-                 // 只有成功加载才替换（避免闪烁）
                  if (newDisplay != null)
                  {
                      targetImage.UpdateMetadata(newDisplay);
                      DisplayImage = newDisplay;
                      _ = UpdateExifAsync(targetImage, loadToken);
 
-                     if (IsMangaMode && targetImage.FullImage == null)
+                     if (IsMangaMode)
                      {
-                         targetImage.FullImage = newDisplay;
+                         SetMangaFullImage(targetImage, newDisplay);
                      }
                  }
 
@@ -2895,23 +3148,29 @@ namespace ImageViewer.ViewModels
                     FitToWindow = _fitToWindowBeforeAnimatedGif;
                     _hasSavedViewStateBeforeAnimatedGif = false;
                 }
-                // 双页模式同理 
-                if (CurrentViewMode == ViewMode.DoublePage && !targetImage.IsWide && targetIndex < Images.Count - 1)
+                if (CurrentViewMode == ViewMode.DoublePage &&
+                    !targetImage.IsWide &&
+                    doublePageCandidate != null &&
+                    doublePageLoadTask != null)
                 {
-                    // 如果当前图不是宽图，尝试加载下一张
-                    var nextImage = Images[targetIndex + 1];
-                    SecondImage = nextImage;
-                    if (!nextImage.IsWide)
+                    var newSecondDisplay = await doublePageLoadTask;
+                    if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
                     {
-                        var newSecondDisplay = await _imageService.LoadImageAsync(nextImage, null, loadToken);
-                        if (!IsCurrentImageLoadRequest(requestId, targetIndex, targetImage, loadToken))
+                        return;
+                    }
+
+                    if (newSecondDisplay != null)
+                    {
+                        doublePageCandidate.UpdateMetadata(newSecondDisplay);
+                        if (!doublePageCandidate.IsWide)
                         {
-                            return;
-                        }
-                        if (newSecondDisplay != null)
-                        {
-                            nextImage.UpdateMetadata(newSecondDisplay);
+                            SecondImage = doublePageCandidate;
                             SecondDisplayImage = newSecondDisplay;
+                        }
+                        else
+                        {
+                            SecondImage = null;
+                            SecondDisplayImage = null;
                         }
                     }
                     else
@@ -2921,43 +3180,32 @@ namespace ImageViewer.ViewModels
                     }
                 }
                 else
-                { // 单张宽图或单图模式
+                {
                     SecondImage = null;
                     SecondDisplayImage = null;
                 }
-                // 漫画模式
                 if (IsMangaMode)
                 {
                     RequestMangaViewportImages(targetIndex);
                 }
 
-                // 预加载相邻图片
                 PreloadAdjacentImages();
 
-                // 保存阅读位置
-                if (Settings.RememberReadingPosition && !string.IsNullOrEmpty(CurrentFolderPath))
-                {
-                    Settings.ReadingPositions[CurrentFolderPath] = targetIndex;
-                    Settings.Save();
-                }
-                // 更新状态栏
+                SaveReadingPosition(targetIndex, 0);
                 StatusMessage = $"{targetImage.FileName} - {targetImage.DimensionsFormatted} - {targetImage.FileSizeFormatted}";
             }
             catch (OperationCanceledException)
             {
-                // 加载被取消
             }
             catch (Exception ex)
             {
-                StatusMessage = $"加载失败: {ex.Message}";
+                StatusMessage = $"載入失敗: {ex.Message}";
             }
             finally
             {
                 if (requestId == Volatile.Read(ref _loadCurrentImageRequestId))
                 {
                     IsImageLoading = false;
-                    //OnPropertyChanged(nameof(CanGoPrevious));
-                    //OnPropertyChanged(nameof(CanGoNext));
                     OnPropertyChanged(nameof(PositionText));
                 }
             }
@@ -2996,13 +3244,10 @@ namespace ImageViewer.ViewModels
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"读取 EXIF 失败: {ex.Message}");
+                Debug.WriteLine($"讀取 EXIF 失敗: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// 预加载相邻图片
-        /// </summary>
         private void PreloadAdjacentImages()
         {
             if (_preloadCts == null) return;
@@ -3013,30 +3258,40 @@ namespace ImageViewer.ViewModels
                 .Skip(Math.Max(0, CurrentIndex - preloadCount))
                 .Take(preloadCount * 2 + 1)
                 .Where(i => i != CurrentImage);
-            // 异步预加载
-            _imageService.PreloadImages(imagesToPreload, _preloadCts.Token);
+            if (CurrentImage != null && UsesFitDecode(CurrentImage))
+            {
+                var token = _preloadCts.Token;
+                foreach (var image in imagesToPreload)
+                {
+                    if (token.IsCancellationRequested) break;
+                    _ = LoadDisplayImageAsync(image, token, PdfRenderPriority.Normal);
+                }
+                return;
+            }
+
+            _imageService.PreloadImages(
+                imagesToPreload,
+                _preloadCts.Token,
+                CurrentImage?.SourceKind == ImageSourceKind.PdfPage ? _pdfRenderTargetWidth : null,
+                PdfRenderPriority.Normal);
         }
 
-
-        /// <summary>
-        /// 加载漫画模式的所有图片
-        /// </summary>
         private async Task LoadMangaModeImages()
         {
             try
             {
-                StatusMessage = "正在加载漫画模式...";
+                StatusMessage = "正在載入漫畫模式...";
                 RequestMangaViewportImages(CurrentIndex);
                 await Task.CompletedTask;
-                StatusMessage = "漫画模式已就绪";
+                StatusMessage = "漫畫模式已就緒";
             }
             catch (OperationCanceledException)
             {
-                StatusMessage = "加载已取消";
+                StatusMessage = "載入已取消";
             }
             catch (Exception ex)
             {
-                StatusMessage = $"加载失败: {ex.Message}";
+                StatusMessage = $"載入失敗: {ex.Message}";
             }
             finally
             {
@@ -3044,93 +3299,6 @@ namespace ImageViewer.ViewModels
             }
         }
 
-        /// <summary>
-        /// 请求加载漫画视口附近的图片，远离视口的 FullImage 会被释放回缩略图占位。
-        /// </summary>
-        public void RequestMangaViewportImages(int centerIndex)
-        {
-            if (!IsMangaMode || ShowWaterfallView || Images.Count == 0)
-            {
-                return;
-            }
-
-            if (centerIndex < 0 || centerIndex >= Images.Count)
-            {
-                centerIndex = Math.Clamp(CurrentIndex, 0, Images.Count - 1);
-            }
-
-            _mangaViewportCts?.Cancel();
-            _mangaViewportCts?.Dispose();
-            _mangaViewportCts = new CancellationTokenSource();
-
-            var token = _mangaViewportCts.Token;
-            _ = LoadMangaImagesAroundIndexSafeAsync(centerIndex, MangaViewportFullImageRadius, token);
-        }
-
-        private async Task LoadMangaImagesAroundIndexSafeAsync(int centerIndex, int radius, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await LoadMangaImagesAroundIndexAsync(centerIndex, radius, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"漫画模式加载失败: {ex.Message}";
-            }
-        }
-
-        private async Task LoadMangaImagesAroundIndexAsync(int centerIndex, int radius, CancellationToken cancellationToken)
-        {
-            TrimMangaFullImages(centerIndex, radius);
-
-            var decodeWidth = Math.Max(400, Settings.MangaDecodeWidth);
-            var start = Math.Max(0, centerIndex - radius);
-            var end = Math.Min(Images.Count - 1, centerIndex + radius);
-            var indexes = Enumerable.Range(start, end - start + 1)
-                .OrderBy(index => Math.Abs(index - centerIndex))
-                .ThenBy(index => index);
-
-            foreach (var index in indexes)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (index < 0 || index >= Images.Count)
-                {
-                    continue;
-                }
-
-                var image = Images[index];
-                if (image.FullImage != null) continue;
-
-                var full = await _imageService.LoadImageAsync(image, decodeWidth, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (full != null)
-                {
-                    image.FullImage = full;
-                }
-            }
-
-            TrimMangaFullImages(centerIndex, radius);
-        }
-
-        private void TrimMangaFullImages(int centerIndex, int radius)
-        {
-            var start = Math.Max(0, centerIndex - radius);
-            var end = Math.Min(Images.Count - 1, centerIndex + radius);
-
-            for (var i = 0; i < Images.Count; i++)
-            {
-                if (i < start || i > end)
-                {
-                    Images[i].FullImage = null;
-                }
-            }
-        }
-        /// <summary>
-        /// 处理拖放的文件
-        /// </summary>
         public async Task HandleFileDrop(string[] files)
         {
             if (files.Length == 0) return;
@@ -3147,12 +3315,10 @@ namespace ImageViewer.ViewModels
                 {
                     await LoadPdf(first);
                 }
-                // 压缩包
                 else if (ImageService.IsSupportedArchive(first))
                 {
                     await LoadImageFromPath(first);
                 }
-                // 普通图片
                 else if (ImageService.IsSupportedImage(first))
                 {
                     await LoadImageFromPath(first);
@@ -3160,23 +3326,14 @@ namespace ImageViewer.ViewModels
             }
         }
 
-
-        /// <summary>
-        /// 更新空状态显示
-        /// </summary>
         private void UpdateEmptyState()
         {
             ShowEmptyState = !IsBusyLoading && !HasImages;
         }
-        /// <summary>
-        /// 处理鼠标滚轮事件
-        /// </summary>
         public void HandleMouseWheel(int delta, bool ctrlPressed)
         {
-            // 滚轮行为：缩放或导航
             if (Settings.ScrollWheelBehavior == ScrollWheelBehavior.Zoom || ctrlPressed)
             {
-                // 缩放模式
                 if (delta < 0)
                     ZoomIn();
                 else
@@ -3184,7 +3341,6 @@ namespace ImageViewer.ViewModels
             }
             else if (CurrentViewMode == ViewMode.Single || CurrentViewMode == ViewMode.DoublePage)
             {
-                // 导航模式（仅在单图和双页模式下）
                 if (delta > 0)
                     GoPrevious();
                 else
@@ -3305,9 +3461,6 @@ namespace ImageViewer.ViewModels
             _slideshowShufflePosition = nextPosition;
             CurrentIndex = _slideshowShuffleOrder[nextPosition];
         }
-        /// <summary>
-        /// 开始幻灯片播放
-        /// </summary>
         private void StartSlideShow()
         {
             if (!HasImages)
@@ -3326,16 +3479,13 @@ namespace ImageViewer.ViewModels
 
             _slideshowTimer.Interval = TimeSpan.FromSeconds(Settings.SlideshowInterval);
             _slideshowTimer.Start();
-            StatusMessage = "幻灯片播放中...";
+            StatusMessage = "幻燈片播放中...";
 
             if (!IsFullScreen)
             {
                 IsFullScreen = true;
             }
         }
-        /// <summary>
-        /// 停止幻灯片播放
-        /// </summary>
         private void StopSlideShow()
         {
             if (!IsSlideShowActive && !_slideshowTimer.IsEnabled)
@@ -3344,13 +3494,9 @@ namespace ImageViewer.ViewModels
             _slideshowTimer.Stop();
             IsSlideShowActive = false;
             ResetSlideshowShuffleState();
-            StatusMessage = "幻灯片已停止";
+            StatusMessage = "幻燈片已停止";
         }
 
-
-        /// <summary>
-        /// 幻灯片定时器触发
-        /// </summary>
         private void SlideshowTimer_Tick(object? sender, EventArgs e)
         {
             if (IsShuffleSlideshowEnabled)
@@ -3359,19 +3505,8 @@ namespace ImageViewer.ViewModels
                 return;
             }
 
-            //if (CanGoNext)
-            //{
-            // 播放下一张
                 GoNext();
-            //}
-            //else
-            //{// 到达末尾，回到开头循环播放
-            //    GoToFirst();
-            //}
         }
-        /// <summary>
-        /// 文件创建事件 - 新图片添加到文件夹
-        /// </summary>
         private string GetFolderScanRelativePath(string filePath)
         {
             if (string.IsNullOrWhiteSpace(CurrentFolderPath))
@@ -3419,29 +3554,22 @@ namespace ImageViewer.ViewModels
                 newImage.RelativePath = GetFolderScanRelativePath(e.FullPath);
                 var newSortKey = newImage.RelativePath;
 
-                // 使用自然排序查找正确的插入位置
                 var index = 0;
                 var comparer = new NaturalStringComparer();
                 while (index < Images.Count && comparer.Compare(GetFolderScanSortKey(Images[index]), newSortKey) < 0)
                 {
                     index++;
                 }
-                // 插入到正确位置
                 Images.Insert(index, newImage);
 
-                // 加载缩略图
                 newImage.Thumbnail = await _imageService.LoadThumbnailAsync(newImage, Settings.ThumbnailSize);
                 OnPropertyChanged(nameof(HasImages));
                 OnPropertyChanged(nameof(PositionText));
                 UpdateEmptyState();
-                StatusMessage = $"已添加: {newImage.FileName}";
+                StatusMessage = $"已新增: {newImage.FileName}";
             });
         }
 
-
-        /// <summary>
-        /// 文件删除事件 - 图片从文件夹中删除
-        /// </summary>
         private void OnFileDeleted(object? sender, FileSystemEventArgs e)
         {
             Application.Current.Dispatcher.Invoke(() =>
@@ -3476,13 +3604,10 @@ namespace ImageViewer.ViewModels
                     OnPropertyChanged(nameof(HasImages));
                     OnPropertyChanged(nameof(PositionText));
                     UpdateEmptyState();
-                    StatusMessage = $"文件已删除: {Path.GetFileName(e.FullPath)}";
+                    StatusMessage = $"檔案已刪除: {Path.GetFileName(e.FullPath)}";
                 }
             });
         }
-        /// <summary>
-        /// 文件重命名事件
-        /// </summary>
         private void OnFileRenamed(object? sender, RenamedEventArgs e)
         {
             Application.Current.Dispatcher.Invoke(() =>
@@ -3496,56 +3621,42 @@ namespace ImageViewer.ViewModels
 
                 if (ApplyFileRename(image, e.OldFullPath, e.FullPath))
                 {
-                    StatusMessage = $"文件已重命名: {image.FileName}";
+                    StatusMessage = $"檔案已重新命名: {image.FileName}";
                 }
                 else
                 {
-                    StatusMessage = $"文件已重命名并被过滤: {Path.GetFileName(e.FullPath)}";
+                    StatusMessage = $"檔案已重新命名並被過濾: {Path.GetFileName(e.FullPath)}";
                 }
             });
         }
-        /// <summary>
-        /// 保存设置
-        /// </summary>
         public void SaveSettings()
         {
             Settings.Save();
         }
 
-        /// <summary>
-        /// 释放资源
-        /// </summary>
         public void Dispose()
         {
             Settings.PropertyChanged -= OnSettingsPropertyChanged;
+            LanguageManager.Instance.LanguageChanged -= OnLanguageChanged;
             _imageService.ArchivePasswordCanceled -= OnArchivePasswordCanceled;
-             if (!string.IsNullOrEmpty(CurrentFolderPath) && ImageService.IsSupportedPdf(CurrentFolderPath))
-            {
-                _imageService.ClosePdf(CurrentFolderPath);
-            }
-            // 取消并释放预加载资源
+
             _preloadCts?.Cancel();
             _preloadCts?.Dispose();
 
             _mangaViewportCts?.Cancel();
             _mangaViewportCts?.Dispose();
 
-            // 取消并释放缩略图加载资源
             _thumbnailCts?.Cancel();
             _thumbnailCts?.Dispose();
-            // 停止定时器
             _slideshowTimer.Stop();
+            _settingsSaveTimer.Stop();
 
-            // 释放服务
             _imageService.Dispose();
             _fileWatcher.Dispose();
+            _openPathGate.Dispose();
 
-            // 保存设置
             Settings.Save();
         }
 
-        #endregion
     }
 }
-
-

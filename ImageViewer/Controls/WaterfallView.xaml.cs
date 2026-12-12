@@ -1,39 +1,82 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using ImageViewer.Controls.Waterfall;
 using ImageViewer.Models;
-using System.Windows.Controls.Primitives;
 
 namespace ImageViewer.Controls
 {
     public partial class WaterfallView : UserControl
     {
         private const double SelectionDragThreshold = 4;
-        private const double BaseItemWidth = 180;
-        private const double BaseItemHeight = 140;
-        private const double ItemHorizontalMargin = 8;
+
         private bool _isSelecting;
         private bool _selectionHasDragged;
         private Point _selectionStart;
         private INotifyCollectionChanged? _collectionChanged;
-        private ScrollViewer? _waterfallScrollViewer;
+        private readonly HashSet<ImageInfo> _attachedItems = new();
+        private readonly DispatcherTimer _itemsRebuildTimer;
+        private readonly DispatcherTimer _aspectRefreshTimer;
+        private readonly DispatcherTimer _visibleItemsTimer;
+        private bool _pendingReset = true;
+        private string _lastVisibleItemsSignature = string.Empty;
+        private readonly LinearGradientBrush _skeletonBrush;
 
-        public ObservableCollection<IReadOnlyList<ImageInfo>> Rows { get; } = new();
+        public event EventHandler<IReadOnlyList<WaterfallThumbnailRequest>>? ThumbnailsNeeded;
 
         public WaterfallView()
         {
             InitializeComponent();
-            Loaded += (_, _) => RebuildRows();
-            SizeChanged += (_, _) => RebuildRows();
+
+            _itemsRebuildTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
+            _itemsRebuildTimer.Tick += (_, _) =>
+            {
+                _itemsRebuildTimer.Stop();
+                RebuildItemsNow();
+            };
+            _aspectRefreshTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(80) };
+            _aspectRefreshTimer.Tick += (_, _) =>
+            {
+                _aspectRefreshTimer.Stop();
+                TilePanel.RefreshAspects();
+            };
+            _visibleItemsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _visibleItemsTimer.Tick += (_, _) =>
+            {
+                _visibleItemsTimer.Stop();
+                RaiseVisibleItemsChanged();
+            };
+
+            _skeletonBrush = CreateSkeletonBrush();
+            Resources["WaterfallSkeletonBrush"] = _skeletonBrush;
+
+            TilePanel.TileStyle = (Style)FindResource("WaterfallTileStyle");
+            TilePanel.ScrollOwner = WaterfallScroll;
+            TilePanel.Mode = LayoutMode;
+            TilePanel.ItemSize = ItemSize;
+            TilePanel.ShowFileName = ShowFileName;
+            TilePanel.RealizationChanged += (_, _) => ScheduleVisibleItemsChanged();
+            TilePanel.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(TilePanel_MouseLeftButtonUp));
+            WaterfallScroll.ScrollChanged += WaterfallScroll_ScrollChanged;
+
+            Loaded += (_, _) =>
+            {
+                RebuildItems();
+                ScheduleVisibleItemsChanged();
+                UpdateSkeletonAnimation();
+            };
+            Unloaded += (_, _) => _skeletonBrush.BeginAnimation(Brush.OpacityProperty, null);
+            IsVisibleChanged += (_, _) => UpdateSkeletonAnimation();
         }
 
         public static readonly DependencyProperty ItemsSourceProperty =
@@ -46,44 +89,57 @@ namespace ImageViewer.Controls
             set => SetValue(ItemsSourceProperty, value);
         }
 
-        public static readonly DependencyProperty ZoomLevelProperty =
-            DependencyProperty.Register(nameof(ZoomLevel), typeof(double), typeof(WaterfallView),
-                new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnZoomLevelChanged));
+        public static readonly DependencyProperty LayoutModeProperty =
+            DependencyProperty.Register(nameof(LayoutMode), typeof(WaterfallLayoutMode), typeof(WaterfallView),
+                new PropertyMetadata(WaterfallLayoutMode.Masonry, (d, e) =>
+                    ((WaterfallView)d).TilePanel.Mode = (WaterfallLayoutMode)e.NewValue));
 
-        public double ZoomLevel
+        public WaterfallLayoutMode LayoutMode
         {
-            get => (double)GetValue(ZoomLevelProperty);
-            set => SetValue(ZoomLevelProperty, value);
+            get => (WaterfallLayoutMode)GetValue(LayoutModeProperty);
+            set => SetValue(LayoutModeProperty, value);
         }
 
-        public static readonly DependencyProperty ItemWidthProperty =
-            DependencyProperty.Register(nameof(ItemWidth), typeof(double), typeof(WaterfallView),
-                new PropertyMetadata(BaseItemWidth));
+        public static readonly DependencyProperty ItemSizeProperty =
+            DependencyProperty.Register(nameof(ItemSize), typeof(double), typeof(WaterfallView),
+                new FrameworkPropertyMetadata(WaterfallLayout.DefaultItemSize,
+                    FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
+                    (d, e) => ((WaterfallView)d).TilePanel.ItemSize = (double)e.NewValue,
+                    (_, v) => WaterfallLayout.ClampItemSize((double)v)));
 
-        public double ItemWidth
+        public double ItemSize
         {
-            get => (double)GetValue(ItemWidthProperty);
-            private set => SetValue(ItemWidthProperty, value);
+            get => (double)GetValue(ItemSizeProperty);
+            set => SetValue(ItemSizeProperty, value);
         }
 
-        public static readonly DependencyProperty ItemHeightProperty =
-            DependencyProperty.Register(nameof(ItemHeight), typeof(double), typeof(WaterfallView),
-                new PropertyMetadata(BaseItemHeight));
+        public static readonly DependencyProperty ShowFileNameProperty =
+            DependencyProperty.Register(nameof(ShowFileName), typeof(bool), typeof(WaterfallView),
+                new PropertyMetadata(false, (d, e) => ((WaterfallView)d).TilePanel.ShowFileName = (bool)e.NewValue));
 
-        public double ItemHeight
+        public bool ShowFileName
         {
-            get => (double)GetValue(ItemHeightProperty);
-            private set => SetValue(ItemHeightProperty, value);
+            get => (bool)GetValue(ShowFileNameProperty);
+            set => SetValue(ShowFileNameProperty, value);
         }
 
         public static readonly DependencyProperty IsActiveProperty =
             DependencyProperty.Register(nameof(IsActive), typeof(bool), typeof(WaterfallView),
-                new PropertyMetadata(false));
+                new PropertyMetadata(false, (d, e) => ((WaterfallView)d).OnIsActiveChanged((bool)e.NewValue)));
 
         public bool IsActive
         {
             get => (bool)GetValue(IsActiveProperty);
             set => SetValue(IsActiveProperty, value);
+        }
+
+        public static readonly DependencyProperty CurrentIndexProperty =
+            DependencyProperty.Register(nameof(CurrentIndex), typeof(int), typeof(WaterfallView), new PropertyMetadata(-1));
+
+        public int CurrentIndex
+        {
+            get => (int)GetValue(CurrentIndexProperty);
+            set => SetValue(CurrentIndexProperty, value);
         }
 
         public static readonly DependencyProperty ItemClickCommandProperty =
@@ -120,62 +176,48 @@ namespace ImageViewer.Controls
             private set => SetValue(HasSelectionPropertyKey, value);
         }
 
+        internal ScrollViewer? ScrollViewer => WaterfallScroll;
+
         private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is WaterfallView control)
             {
-                control.DetachItems(e.OldValue as IEnumerable);
+                control.DetachItems();
                 control.AttachItems(e.NewValue as IEnumerable);
-                control.RebuildRows();
+                control._pendingReset = true;
+                control.RebuildItems();
                 control.UpdateSelectionState();
             }
         }
 
-        private static void OnZoomLevelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        private void RebuildItems()
         {
-            if (d is WaterfallView control)
-            {
-                control.UpdateItemSize();
-                control.RebuildRows();
-            }
+            _itemsRebuildTimer.Stop();
+            _itemsRebuildTimer.Start();
         }
 
-        private ScrollViewer? WaterfallScrollViewer =>
-            _waterfallScrollViewer ??= FindVisualChild<ScrollViewer>(WaterfallRowsListBox);
-
-        private void UpdateItemSize()
+        private void RebuildItemsNow()
         {
-            var zoom = Math.Clamp(ZoomLevel, 0.2, 3.0);
-            ItemWidth = BaseItemWidth * zoom;
-            ItemHeight = BaseItemHeight * zoom;
-        }
-
-        private void RebuildRows()
-        {
-            UpdateItemSize();
-            Rows.Clear();
-
-            var images = ItemsSource?.OfType<ImageInfo>().ToList();
-            if (images == null || images.Count == 0)
+            var images = ItemsSource?.OfType<ImageInfo>().ToList() ?? new List<ImageInfo>();
+            var reset = _pendingReset;
+            _pendingReset = false;
+            TilePanel.SetItems(images, keepAnchor: !reset);
+            if (reset)
             {
-                return;
+                var current = CurrentIndex;
+                if (IsActive && current >= 0 && current < images.Count)
+                {
+                    TilePanel.CursorIndex = current;
+                    TilePanel.ScrollIntoView(current, center: true);
+                }
+                else
+                {
+                    TilePanel.CursorIndex = -1;
+                    WaterfallScroll.ScrollToVerticalOffset(0);
+                }
             }
 
-            var availableWidth = WaterfallRowsListBox?.ActualWidth > 0
-                ? WaterfallRowsListBox.ActualWidth
-                : ActualWidth;
-            if (availableWidth <= 0)
-            {
-                availableWidth = 800;
-            }
-
-            var itemOuterWidth = Math.Max(1, ItemWidth + ItemHorizontalMargin);
-            var itemsPerRow = Math.Max(1, (int)(availableWidth / itemOuterWidth));
-
-            for (var i = 0; i < images.Count; i += itemsPerRow)
-            {
-                Rows.Add(images.Skip(i).Take(itemsPerRow).ToList());
-            }
+            ScheduleVisibleItemsChanged();
         }
 
         private void AttachItems(IEnumerable? items)
@@ -189,144 +231,410 @@ namespace ImageViewer.Controls
                 collectionChanged.CollectionChanged += ItemsSource_CollectionChanged;
             }
 
-            foreach (var item in items)
+            foreach (var item in items.OfType<ImageInfo>())
             {
                 AttachItem(item);
             }
         }
 
-        private void DetachItems(IEnumerable? items)
+        private void DetachItems()
         {
-            if (items == null)
-                return;
-
             if (_collectionChanged != null)
             {
                 _collectionChanged.CollectionChanged -= ItemsSource_CollectionChanged;
                 _collectionChanged = null;
             }
 
-            foreach (var item in items)
+            foreach (var item in _attachedItems)
             {
-                DetachItem(item);
+                item.PropertyChanged -= Item_PropertyChanged;
             }
+
+            _attachedItems.Clear();
         }
 
         private void ItemsSource_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
-            if (e.OldItems != null)
+            if (e.Action == NotifyCollectionChangedAction.Reset)
             {
-                foreach (var item in e.OldItems)
+                foreach (var item in _attachedItems)
                 {
-                    DetachItem(item);
+                    item.PropertyChanged -= Item_PropertyChanged;
+                }
+
+                _attachedItems.Clear();
+                if (sender is IEnumerable all)
+                {
+                    foreach (var item in all.OfType<ImageInfo>())
+                    {
+                        AttachItem(item);
+                    }
+                }
+
+                _pendingReset = true;
+            }
+            else
+            {
+                if (e.OldItems != null)
+                {
+                    foreach (var item in e.OldItems.OfType<ImageInfo>())
+                    {
+                        if (_attachedItems.Remove(item))
+                        {
+                            item.PropertyChanged -= Item_PropertyChanged;
+                        }
+                    }
+                }
+
+                if (e.NewItems != null)
+                {
+                    foreach (var item in e.NewItems.OfType<ImageInfo>())
+                    {
+                        AttachItem(item);
+                    }
                 }
             }
 
-            if (e.NewItems != null)
-            {
-                foreach (var item in e.NewItems)
-                {
-                    AttachItem(item);
-                }
-            }
-
-            RebuildRows();
+            RebuildItems();
             UpdateSelectionState();
         }
 
-        private void AttachItem(object? item)
+        private void AttachItem(ImageInfo item)
         {
-            if (item is INotifyPropertyChanged npc)
+            if (_attachedItems.Add(item))
             {
-                npc.PropertyChanged += Item_PropertyChanged;
-            }
-        }
-
-        private void DetachItem(object? item)
-        {
-            if (item is INotifyPropertyChanged npc)
-            {
-                npc.PropertyChanged -= Item_PropertyChanged;
+                item.PropertyChanged += Item_PropertyChanged;
             }
         }
 
         private void Item_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(ImageInfo.IsSelected))
+            switch (e.PropertyName)
             {
-                UpdateSelectionState();
+                case nameof(ImageInfo.IsSelected):
+                    UpdateSelectionState();
+                    break;
+                case nameof(ImageInfo.Thumbnail):
+                case nameof(ImageInfo.WaterfallThumbnail):
+                case nameof(ImageInfo.OriginalWidth):
+                case nameof(ImageInfo.OriginalHeight):
+                    if (!_aspectRefreshTimer.IsEnabled)
+                    {
+                        _aspectRefreshTimer.Start();
+                    }
+                    break;
             }
         }
 
         private void UpdateSelectionState()
         {
-            int count = 0;
-            if (ItemsSource != null)
+            var count = 0;
+            foreach (var item in _attachedItems)
             {
-                count = ItemsSource.OfType<ImageInfo>().Count(i => i.IsSelected);
+                if (item.IsSelected)
+                {
+                    count++;
+                }
             }
 
             SelectedCount = count;
             HasSelection = count > 0;
         }
 
+        private void WaterfallScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (Math.Abs(e.VerticalChange) > 0.01 || Math.Abs(e.ViewportHeightChange) > 0.01)
+            {
+                TilePanel.OnViewportChanged();
+            }
+
+            if (IsActive)
+            {
+                ScheduleVisibleItemsChanged();
+            }
+        }
+
+        private void OnIsActiveChanged(bool active)
+        {
+            if (active)
+            {
+                TilePanel.OnViewportChanged();
+                ScheduleVisibleItemsChanged();
+                RevealCurrent();
+            }
+
+            UpdateSkeletonAnimation();
+        }
+
+        private void RevealCurrent()
+        {
+            var index = CurrentIndex;
+            if (index < 0 || index >= TilePanel.Items.Count || _itemsRebuildTimer.IsEnabled)
+            {
+                return;
+            }
+
+            TilePanel.CursorIndex = index;
+            var visible = TilePanel.GetVisibleIndices();
+            if (!visible.Contains(index))
+            {
+                TilePanel.ScrollIntoView(index, center: true);
+            }
+
+            Dispatcher.BeginInvoke(new Action(() => TilePanel.GetRealizedTile(index)?.Flash()), DispatcherPriority.ContextIdle);
+        }
+
+        public bool HandleKey(Key key, ModifierKeys modifiers)
+        {
+            if (!IsActive)
+                return false;
+
+            var count = TilePanel.Items.Count;
+            if (count == 0)
+                return false;
+
+            if (modifiers == ModifierKeys.Control && key == Key.A)
+            {
+                foreach (var item in TilePanel.Items)
+                {
+                    item.IsSelected = true;
+                }
+
+                UpdateSelectionState();
+                return true;
+            }
+
+            if (modifiers != ModifierKeys.None)
+                return false;
+
+            var cursor = TilePanel.CursorIndex;
+            if (cursor < 0 || cursor >= count)
+            {
+                switch (key)
+                {
+                    case Key.Left:
+                    case Key.Right:
+                    case Key.Up:
+                    case Key.Down:
+                    case Key.Enter:
+                    case Key.Space:
+                        var visible = TilePanel.GetVisibleIndices();
+                        var start = visible.Contains(CurrentIndex) ? CurrentIndex : visible.Count > 0 ? visible[0] : 0;
+                        MoveCursor(start);
+                        return true;
+                }
+            }
+
+            switch (key)
+            {
+                case Key.Left:
+                    MoveCursor(Math.Max(0, cursor - 1));
+                    return true;
+                case Key.Right:
+                    MoveCursor(Math.Min(count - 1, cursor + 1));
+                    return true;
+                case Key.Up:
+                case Key.Down:
+                {
+                    var neighbor = WaterfallLayout.FindVerticalNeighbor(TilePanel.Rects, cursor, key == Key.Down ? 1 : -1);
+                    if (neighbor >= 0)
+                    {
+                        MoveCursor(neighbor);
+                    }
+                    else
+                    {
+                        TilePanel.ScrollIntoView(cursor, center: false);
+                    }
+
+                    return true;
+                }
+                case Key.Home:
+                    MoveCursor(0);
+                    return true;
+                case Key.End:
+                    MoveCursor(count - 1);
+                    return true;
+                case Key.PageUp:
+                case Key.PageDown:
+                    MoveCursor(FindPageTarget(cursor, key == Key.PageDown ? 1 : -1));
+                    return true;
+                case Key.Enter:
+                    ClearSelection();
+                    OpenIndex(cursor);
+                    return true;
+                case Key.Space:
+                {
+                    var item = TilePanel.Items[cursor];
+                    item.IsSelected = !item.IsSelected;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void MoveCursor(int index)
+        {
+            if (index < 0 || index >= TilePanel.Items.Count)
+                return;
+
+            TilePanel.CursorIndex = index;
+            TilePanel.ScrollIntoView(index, center: false);
+        }
+
+        private int FindPageTarget(int cursor, int direction)
+        {
+            var rects = TilePanel.Rects;
+            if (cursor < 0 || cursor >= rects.Count)
+                return cursor;
+
+            var current = rects[cursor];
+            var viewport = WaterfallScroll.ViewportHeight > 0 ? WaterfallScroll.ViewportHeight : ActualHeight;
+            var targetY = current.Y + direction * viewport * 0.9;
+            var best = cursor;
+            var bestScore = double.MaxValue;
+            for (var i = 0; i < rects.Count; i++)
+            {
+                var r = rects[i];
+                if (direction > 0 ? r.Y <= current.Y : r.Y >= current.Y)
+                    continue;
+
+                var score = Math.Abs(r.Y - targetY) + Math.Abs(r.CenterX - current.CenterX) * 4;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+
+            return best;
+        }
+
+        private void ScheduleVisibleItemsChanged()
+        {
+            _visibleItemsTimer.Stop();
+            _visibleItemsTimer.Start();
+        }
+
+        private void RaiseVisibleItemsChanged()
+        {
+            if (!IsActive)
+            {
+                return;
+            }
+
+            var items = TilePanel.Items;
+            var inView = TilePanel.GetVisibleIndices();
+            var around = TilePanel.GetVisibleIndices(0.5);
+            var ordered = new List<int>(around.Count);
+            var seen = new HashSet<int>();
+            foreach (var i in inView)
+            {
+                if (seen.Add(i))
+                    ordered.Add(i);
+            }
+
+            var firstInView = inView.Count > 0 ? TilePanel.GetRect(inView[0])?.Y ?? 0 : 0;
+            foreach (var i in around.OrderBy(i => (TilePanel.GetRect(i)?.Y ?? 0) < firstInView ? 1 : 0))
+            {
+                if (seen.Add(i))
+                    ordered.Add(i);
+            }
+
+            var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var requests = new List<WaterfallThumbnailRequest>(ordered.Count);
+            foreach (var i in ordered)
+            {
+                if (i >= items.Count || TilePanel.GetRect(i) is not { } rect)
+                    continue;
+
+                requests.Add(new WaterfallThumbnailRequest(items[i], BucketDecodeWidth(rect.Width * dpi)));
+            }
+
+            if (requests.Count == 0)
+            {
+                return;
+            }
+
+            var signature = string.Join("|", requests.Select(r => r.Item.CacheKey + "@" + r.DecodeWidth));
+            if (string.Equals(signature, _lastVisibleItemsSignature, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastVisibleItemsSignature = signature;
+            ThumbnailsNeeded?.Invoke(this, requests);
+        }
+
+        private static int BucketDecodeWidth(double devicePixels)
+        {
+            var bucket = (int)Math.Ceiling(Math.Max(1, devicePixels) / 64.0) * 64;
+            return Math.Clamp(bucket, 128, 768);
+        }
+
+        private static LinearGradientBrush CreateSkeletonBrush()
+        {
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1)
+            };
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x25, 0x25, 0x28), 0.2));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x30, 0x30, 0x34), 0.5));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x25, 0x25, 0x28), 0.8));
+            return brush;
+        }
+
+        private void UpdateSkeletonAnimation()
+        {
+            if (IsActive && IsVisible)
+            {
+                var pulse = new DoubleAnimation(1.0, 0.55, TimeSpan.FromMilliseconds(900))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                };
+                Timeline.SetDesiredFrameRate(pulse, 20);
+                _skeletonBrush.BeginAnimation(Brush.OpacityProperty, pulse);
+            }
+            else
+            {
+                _skeletonBrush.BeginAnimation(Brush.OpacityProperty, null);
+            }
+        }
+
         public void HandleZoomWithMouseWheel(MouseWheelEventArgs e)
         {
-            const double ZOOM_FACTOR = 0.1;
-            const double MIN_ZOOM = 0.2;
-            const double MAX_ZOOM = 3.0;
+            const double ZoomFactor = 0.1;
 
             if (!IsActive || ItemsSource == null)
                 return;
 
-            var scrollViewer = WaterfallScrollViewer;
-            if (scrollViewer == null)
+            var current = ItemSize;
+            var next = WaterfallLayout.ClampItemSize(current * (e.Delta > 0 ? 1 + ZoomFactor : 1 - ZoomFactor));
+            if (Math.Abs(next - current) < 0.5)
                 return;
 
-            Point mousePos = e.GetPosition(scrollViewer);
-
-            double horizontalRatio = 0;
-            double verticalRatio = 0;
-
-            if (scrollViewer.ViewportWidth > 0 && scrollViewer.ViewportHeight > 0)
+            var mouseInPanel = e.GetPosition(TilePanel);
+            var index = TilePanel.IndexAt(mouseInPanel);
+            if (index < 0)
             {
-                horizontalRatio = (scrollViewer.HorizontalOffset + mousePos.X) / scrollViewer.ExtentWidth;
-                verticalRatio = (scrollViewer.VerticalOffset + mousePos.Y) / scrollViewer.ExtentHeight;
+                var visible = TilePanel.GetVisibleIndices();
+                index = visible.Count > 0 ? visible[0] : -1;
             }
 
-            double currentZoom = ZoomLevel;
-            double delta = e.Delta > 0 ? ZOOM_FACTOR : -ZOOM_FACTOR;
-            double newZoom = currentZoom * (1 + delta);
-
-            newZoom = Math.Max(MIN_ZOOM, Math.Min(MAX_ZOOM, newZoom));
-
-            if (Math.Abs(newZoom - currentZoom) < 0.001)
-                return;
-
-            ZoomLevel = newZoom;
-
-            Dispatcher.BeginInvoke(new Action(() =>
+            if (index >= 0 && TilePanel.GetRect(index) is { } rect)
             {
-                var currentScrollViewer = WaterfallScrollViewer;
-                if (currentScrollViewer != null &&
-                    currentScrollViewer.ExtentWidth > 0 &&
-                    currentScrollViewer.ExtentHeight > 0)
-                {
-                    double newHorizontalOffset = horizontalRatio * currentScrollViewer.ExtentWidth - mousePos.X;
-                    double newVerticalOffset = verticalRatio * currentScrollViewer.ExtentHeight - mousePos.Y;
+                TilePanel.SetAnchor(index, rect.Y - WaterfallScroll.VerticalOffset);
+            }
 
-                    newHorizontalOffset = Math.Max(0, Math.Min(newHorizontalOffset, currentScrollViewer.ScrollableWidth));
-                    newVerticalOffset = Math.Max(0, Math.Min(newVerticalOffset, currentScrollViewer.ScrollableHeight));
-
-                    currentScrollViewer.ScrollToHorizontalOffset(newHorizontalOffset);
-                    currentScrollViewer.ScrollToVerticalOffset(newVerticalOffset);
-                }
-            }), DispatcherPriority.Loaded);
+            ItemSize = next;
         }
 
-        private void WaterfallItem_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        private void TilePanel_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (!IsActive || sender is not FrameworkElement element)
+            if (!IsActive)
                 return;
 
             if (_isSelecting && _selectionHasDragged)
@@ -335,12 +643,15 @@ namespace ImageViewer.Controls
                 return;
             }
 
-            if (element.Tag is not ImageInfo imageInfo)
+            var tile = FindVisualAncestor<WaterfallTile>(e.OriginalSource as DependencyObject);
+            if (tile?.Item is not ImageInfo imageInfo || tile.Index < 0)
                 return;
 
+            TilePanel.CursorIndex = tile.Index;
+
             var modifiers = Keyboard.Modifiers;
-            bool ctrlPressed = (modifiers & ModifierKeys.Control) == ModifierKeys.Control;
-            bool shiftPressed = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            var ctrlPressed = (modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+            var shiftPressed = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
 
             if (ctrlPressed)
             {
@@ -357,14 +668,21 @@ namespace ImageViewer.Controls
             }
 
             ClearSelection();
+            OpenIndex(tile.Index);
+            e.Handled = true;
+        }
 
-            int index = GetItemIndex(imageInfo);
+        private void OpenIndex(int panelIndex)
+        {
+            var items = TilePanel.Items;
+            if (panelIndex < 0 || panelIndex >= items.Count)
+                return;
+
+            var index = GetItemIndex(items[panelIndex]);
             if (index >= 0 && ItemClickCommand?.CanExecute(index) == true)
             {
                 ItemClickCommand.Execute(index);
             }
-
-            e.Handled = true;
         }
 
         private int GetItemIndex(ImageInfo imageInfo)
@@ -382,8 +700,7 @@ namespace ImageViewer.Controls
             if (!IsActive || WaterfallSelectionCanvas == null)
                 return;
 
-            var source = e.OriginalSource as DependencyObject;
-            if (source == null)
+            if (e.OriginalSource is not DependencyObject source)
                 return;
 
             if (FindVisualAncestor<ScrollBar>(source) != null ||
@@ -393,8 +710,7 @@ namespace ImageViewer.Controls
                 return;
             }
 
-            var itemContainer = FindVisualAncestor<FrameworkElement>(source, fe => fe.Tag is ImageInfo);
-            if (itemContainer != null)
+            if (FindVisualAncestor<WaterfallTile>(source) != null)
                 return;
 
             _isSelecting = true;
@@ -402,7 +718,7 @@ namespace ImageViewer.Controls
             _selectionStart = e.GetPosition(WaterfallSelectionCanvas);
 
             HideSelectionVisual();
-            WaterfallRowsListBox.CaptureMouse();
+            WaterfallScroll.CaptureMouse();
             e.Handled = true;
         }
 
@@ -424,8 +740,7 @@ namespace ImageViewer.Controls
                 WaterfallSelectionBorder.Visibility = Visibility.Visible;
             }
 
-            var selectionRect = GetSelectionRect(_selectionStart, currentPoint);
-            UpdateSelectionVisual(selectionRect);
+            UpdateSelectionVisual(GetSelectionRect(_selectionStart, currentPoint));
             e.Handled = true;
         }
 
@@ -434,14 +749,12 @@ namespace ImageViewer.Controls
             if (!_isSelecting || WaterfallSelectionCanvas == null)
                 return;
 
-            if (WaterfallRowsListBox.IsMouseCaptured)
+            if (WaterfallScroll.IsMouseCaptured)
             {
-                WaterfallRowsListBox.ReleaseMouseCapture();
+                WaterfallScroll.ReleaseMouseCapture();
             }
 
-            var endPoint = e.GetPosition(WaterfallSelectionCanvas);
-            var selectionRect = GetSelectionRect(_selectionStart, endPoint);
-
+            var selectionRect = GetSelectionRect(_selectionStart, e.GetPosition(WaterfallSelectionCanvas));
             HideSelectionVisual();
 
             if (_selectionHasDragged)
@@ -460,10 +773,7 @@ namespace ImageViewer.Controls
 
         private void ClearSelection()
         {
-            if (ItemsSource == null)
-                return;
-
-            foreach (var img in ItemsSource.OfType<ImageInfo>())
+            foreach (var img in _attachedItems)
             {
                 if (img.IsSelected)
                 {
@@ -476,21 +786,19 @@ namespace ImageViewer.Controls
 
         private Rect GetSelectionRect(Point start, Point end)
         {
-            double x1 = Math.Min(start.X, end.X);
-            double y1 = Math.Min(start.Y, end.Y);
-            double x2 = Math.Max(start.X, end.X);
-            double y2 = Math.Max(start.Y, end.Y);
+            var x1 = Math.Min(start.X, end.X);
+            var y1 = Math.Min(start.Y, end.Y);
+            var x2 = Math.Max(start.X, end.X);
+            var y2 = Math.Max(start.Y, end.Y);
 
-            if (WaterfallSelectionCanvas != null &&
-                WaterfallSelectionCanvas.ActualWidth > 0 &&
-                WaterfallSelectionCanvas.ActualHeight > 0)
+            if (WaterfallSelectionCanvas.ActualWidth > 0 && WaterfallSelectionCanvas.ActualHeight > 0)
             {
-                double maxX = WaterfallSelectionCanvas.ActualWidth;
-                double maxY = WaterfallSelectionCanvas.ActualHeight;
-                x1 = Math.Max(0, Math.Min(x1, maxX));
-                y1 = Math.Max(0, Math.Min(y1, maxY));
-                x2 = Math.Max(0, Math.Min(x2, maxX));
-                y2 = Math.Max(0, Math.Min(y2, maxY));
+                var maxX = WaterfallSelectionCanvas.ActualWidth;
+                var maxY = WaterfallSelectionCanvas.ActualHeight;
+                x1 = Math.Clamp(x1, 0, maxX);
+                y1 = Math.Clamp(y1, 0, maxY);
+                x2 = Math.Clamp(x2, 0, maxX);
+                y2 = Math.Clamp(y2, 0, maxY);
             }
 
             return new Rect(new Point(x1, y1), new Point(x2, y2));
@@ -498,9 +806,6 @@ namespace ImageViewer.Controls
 
         private void UpdateSelectionVisual(Rect rect)
         {
-            if (WaterfallSelectionBorder == null)
-                return;
-
             Canvas.SetLeft(WaterfallSelectionBorder, rect.X);
             Canvas.SetTop(WaterfallSelectionBorder, rect.Y);
             WaterfallSelectionBorder.Width = rect.Width;
@@ -509,9 +814,6 @@ namespace ImageViewer.Controls
 
         private void HideSelectionVisual()
         {
-            if (WaterfallSelectionBorder == null)
-                return;
-
             WaterfallSelectionBorder.Visibility = Visibility.Collapsed;
             WaterfallSelectionBorder.Width = 0;
             WaterfallSelectionBorder.Height = 0;
@@ -519,96 +821,36 @@ namespace ImageViewer.Controls
 
         private void ToggleSelection(Rect selectionRect)
         {
-            if (selectionRect.Width <= 0 || selectionRect.Height <= 0 || WaterfallSelectionCanvas == null)
+            if (selectionRect.Width <= 0 || selectionRect.Height <= 0)
             {
                 return;
             }
 
-            foreach (var container in FindVisualChildren<FrameworkElement>(WaterfallRowsListBox)
-                         .Where(fe => fe.Tag is ImageInfo))
+            var panelRect = WaterfallSelectionCanvas.TransformToVisual(TilePanel).TransformBounds(selectionRect);
+            var items = TilePanel.Items;
+            foreach (var index in TilePanel.IndicesIntersecting(panelRect))
             {
-                if (!container.IsVisible ||
-                    container.RenderSize.Width <= 0 ||
-                    container.RenderSize.Height <= 0)
+                if (index < items.Count)
                 {
-                    continue;
-                }
-
-                var itemRect = container.TransformToVisual(WaterfallSelectionCanvas)
-                    .TransformBounds(new Rect(new Point(0, 0), container.RenderSize));
-
-                if (selectionRect.IntersectsWith(itemRect))
-                {
-                    if (container.Tag is ImageInfo imageInfo)
-                    {
-                        imageInfo.IsSelected = !imageInfo.IsSelected;
-                    }
+                    items[index].IsSelected = !items[index].IsSelected;
                 }
             }
 
             UpdateSelectionState();
         }
 
-        private static T? FindVisualAncestor<T>(DependencyObject source) where T : DependencyObject
+        private static T? FindVisualAncestor<T>(DependencyObject? source) where T : DependencyObject
         {
             var current = source;
             while (current != null)
             {
                 if (current is T typed)
                     return typed;
-                current = VisualTreeHelper.GetParent(current);
+                current = current is Visual || current is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
             }
             return null;
-        }
-
-        private static FrameworkElement? FindVisualAncestor<FrameworkElement>(DependencyObject source, Func<FrameworkElement, bool> predicate)
-            where FrameworkElement : System.Windows.FrameworkElement
-        {
-            var current = source;
-            while (current != null)
-            {
-                if (current is System.Windows.FrameworkElement fe && predicate((FrameworkElement)fe))
-                    return (FrameworkElement)fe;
-                current = VisualTreeHelper.GetParent(current);
-            }
-            return null;
-        }
-
-        private static T? FindVisualChild<T>(DependencyObject source) where T : DependencyObject
-        {
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
-            {
-                var child = VisualTreeHelper.GetChild(source, i);
-                if (child is T typed)
-                {
-                    return typed;
-                }
-
-                var nested = FindVisualChild<T>(child);
-                if (nested != null)
-                {
-                    return nested;
-                }
-            }
-
-            return null;
-        }
-
-        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject source) where T : DependencyObject
-        {
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
-            {
-                var child = VisualTreeHelper.GetChild(source, i);
-                if (child is T typed)
-                {
-                    yield return typed;
-                }
-
-                foreach (var nested in FindVisualChildren<T>(child))
-                {
-                    yield return nested;
-                }
-            }
         }
     }
 }

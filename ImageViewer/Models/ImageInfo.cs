@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Collections.Generic;
+using System;
 using System.IO;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -8,7 +9,7 @@ namespace ImageViewer.Models
     public enum ImageSourceKind
     {
         File = 0,
-        ZipEntry = 1, // 压缩包内图片
+        ZipEntry = 1,
         PdfPage = 2
     }
 
@@ -22,13 +23,11 @@ namespace ImageViewer.Models
 
         public int PdfPageIndex { get; set; }
 
-
-
         public string FileName =>
        SourceKind switch
        {
            ImageSourceKind.ZipEntry => Path.GetFileName(ArchiveEntryPath ?? string.Empty),
-           ImageSourceKind.PdfPage => $"第 {PdfPageIndex + 1} 页",
+           ImageSourceKind.PdfPage => $"第 {PdfPageIndex + 1} 頁",
            _ => Path.GetFileName(FilePath)
        };
 
@@ -52,11 +51,9 @@ namespace ImageViewer.Models
        SourceKind switch
        {
            ImageSourceKind.ZipEntry => $"{ArchivePath}::{ArchiveEntryPath}",
-           ImageSourceKind.PdfPage => $"{FilePath} - 第 {PdfPageIndex + 1} 页",
+           ImageSourceKind.PdfPage => $"{FilePath} - 第 {PdfPageIndex + 1} 頁",
            _ => FilePath
        };
-
-
 
         public string RelativePath { get; set; } = string.Empty;
 
@@ -130,12 +127,36 @@ namespace ImageViewer.Models
         }
 
         public bool HasExifGps => ExifGpsLatitude.HasValue && ExifGpsLongitude.HasValue;
+
+        public bool HasExifShooting => HasExifExposure || ExifCameraModel != null || ExifDateTaken != null;
+
+        public bool HasExifExposure => ExifAperture != null || ExifShutterSpeed != null || ExifIso != null || ExifFocalLength != null;
         
         [ObservableProperty]
         private BitmapSource? _thumbnail;
         
         [ObservableProperty]
+        private BitmapSource? _waterfallThumbnail;
+
+        [ObservableProperty]
+        private int _originalWidth;
+
+        [ObservableProperty]
+        private int _originalHeight;
+
+        public bool DimensionsProbed { get; set; }
+
+        [ObservableProperty]
         private BitmapSource? _fullImage;
+
+        [ObservableProperty]
+        private IReadOnlyList<BitmapSource>? _mangaSlices;
+
+        public int MangaDecodedWidth { get; set; }
+
+        public long MangaPagePixels { get; set; }
+
+        public bool HasMangaPage => FullImage != null || MangaSlices != null;
         
         [ObservableProperty]
         private bool _isLoading;
@@ -145,6 +166,12 @@ namespace ImageViewer.Models
         
         [ObservableProperty]
         private bool _isCurrent;
+
+        [ObservableProperty]
+        private int _number;
+
+        [ObservableProperty]
+        private bool _isSecondPage;
         
         [ObservableProperty]
         private bool _hasError;
@@ -152,23 +179,18 @@ namespace ImageViewer.Models
         [ObservableProperty]
         private string _errorMessage = string.Empty;
 
-
         [ObservableProperty]
 
         private bool _isSelected;
 
-
         [ObservableProperty]
         private double _rotationAngle = 0;
-
 
         [ObservableProperty]
         private int _gifFrameCount;
 
-
         [ObservableProperty]
         private byte[]? _gifData;
-
 
         public bool IsAnimatedGif => FileExtension == ".gif" && GifFrameCount > 1;
 
@@ -212,17 +234,16 @@ namespace ImageViewer.Models
             };
         }
 
-
         public void UpdateMetadata(BitmapSource source)
         {
-            Width = source.PixelWidth;
-            Height = source.PixelHeight;
+            (Width, Height) = Services.ImageService.GetOriginalPixelSize(source);
             BitDepth = source.Format.BitsPerPixel;
 
             OnPropertyChanged(nameof(Width));
             OnPropertyChanged(nameof(Height));
             OnPropertyChanged(nameof(DimensionsFormatted));
             OnPropertyChanged(nameof(BitDepth));
+            OnPropertyChanged(nameof(IsWide));
         }
 
         public void UpdateExifMetadata(ExifMetadata? metadata)
@@ -237,10 +258,10 @@ namespace ImageViewer.Models
             ExifGpsLatitude = metadata?.GpsLatitude;
             ExifGpsLongitude = metadata?.GpsLongitude;
             OnPropertyChanged(nameof(HasExifGps));
+            OnPropertyChanged(nameof(HasExifExposure));
+            OnPropertyChanged(nameof(HasExifShooting));
         }
 
-
-  
         public void UpdateGifMetadata(int frameCount, byte[]? gifData = null)
         {
             GifFrameCount = frameCount;
@@ -297,9 +318,5 @@ namespace ImageViewer.Models
             }
         }
 
-
-
-
     }
 }
-

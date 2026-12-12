@@ -24,7 +24,6 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-
 namespace ImageViewer.Views
 {
     public partial class MainWindow : Window
@@ -43,52 +42,65 @@ namespace ImageViewer.Views
         private readonly ImageService _folderSwitchImageService = new();
         private readonly ImageService _batchPrintImageService = new();
         private CancellationTokenSource? _folderSwitchThumbnailCts;
+        private string? _externalOpenInProgressPath;
+        private string? _pendingExternalOpenPath;
 
         private bool _isManualZooming;
 
-        // 鼠标拖拽相关字段
-        private Point _lastMousePosition;   // 上次鼠标位置
-        private bool _isDragging;           // 是否正在拖拽图片
-        private const double MangaDragThreshold = 6; // 漫画模式拖拽阈值（像素）
-        private bool _isMangaDragPending;   // 漫画模式是否已按下等待拖拽
-        private bool _isMangaDragging;      // 漫画模式是否正在拖拽
-        private Point _mangaDragStartPoint; // 漫画模式拖拽起点
-        private double _mangaDragStartOffset; // 漫画模式拖拽起始滚动位置
+        private const double ImageZoomMin = 0.1;
+        private const double ImageZoomMax = 10.0;
+        private SmoothScrollHelper? _mangaSmoothScroll;
+        private SmoothScrollHelper? _waterfallSmoothScroll;
+        private SmoothValueAnimator? _imageZoomAnimator;
+        private Point _zoomAnchorViewport;
+        private Point _zoomAnchorContent;
+
+        private Point _lastMousePosition;
+        private bool _isDragging;
+        private const double MangaDragThreshold = 6;
+        private bool _isMangaDragPending;
+        private bool _isMangaDragging;
+        private Point _mangaDragStartPoint;
+        private double _mangaDragStartOffset;
         private const int MangaViewportLoadIndexThreshold = 1;
         private int _lastMangaViewportLoadIndex = -1;
         private bool _mangaViewportLoadPending;
+        private bool _fitToWindowUpdatePending;
+        private bool _pdfRenderTargetUpdatePending;
 
-        // 最大化窗口拖动相关字段
-        private Point _dragStartMousePosition;      // 开始拖动时的鼠标位置
-        private bool _isDraggingMaximizedWindow;    // 是否正在拖动最大化窗口
-        private bool _isNormalWindowDragging;       // 是否正在拖动普通窗口
+        private Point _dragStartMousePosition;
+        private bool _isDraggingMaximizedWindow;
+        private bool _isNormalWindowDragging;
 
-        // 全屏模式前的窗口状态保存
-        private WindowState _previousWindowState; // 之前的窗口状态（最大化/正常）
-        private WindowStyle _previousWindowStyle; // 之前的窗口样式
-        private ResizeMode _previousResizeMode;   // 之前的调整大小模式
-        private bool _previousShowStatusBar;      // 之前是否显示状态栏
-        private bool _previousShowSidebar;        // 之前是否显示侧边栏
+        private WindowState _previousWindowState;
+        private WindowStyle _previousWindowStyle;
+        private ResizeMode _previousResizeMode;
+        private bool _previousShowStatusBar;
+        private bool _previousShowSidebar;
 
         private double _previousLeft;
         private double _previousTop;
         private double _previousWidth;
         private double _previousHeight;
         private bool _previousTopmost;
-        // 窗口位置恢复标志
         private bool _hasRestoredWindowPlacement;
 
-        // 鼠标光标自动隐藏相关
-        private readonly DispatcherTimer _cursorHideTimer;// 光标隐藏计时器
+        private readonly DispatcherTimer _cursorHideTimer;
         private readonly DispatcherTimer _mangaAutoScrollTimer;
-        private bool _isCursorHidden;                     // 光标是否已隐藏
+        private readonly DispatcherTimer _mangaMiddleAutoScrollTimer;
+        private readonly DispatcherTimer _thumbnailPriorityTimer;
+        private System.Windows.Controls.ListBox? _pendingThumbnailPriorityList;
+        private bool _isCursorHidden;
         private readonly TimeSpan _cursorHideDelay = TimeSpan.FromSeconds(3);
         private DateTime _lastMangaAutoScrollTickUtc;
+        private DateTime _lastMangaMiddleAutoScrollTickUtc;
+        private bool _isMangaMiddleAutoScrolling;
+        private Point _mangaMiddleAutoScrollAnchor;
+        private const double MangaMiddleAutoScrollDeadZone = 12;
+        private const double MangaMiddleAutoScrollSpeedFactor = 8;
+        private const double MangaMiddleAutoScrollMaxSpeed = 1800;
         private bool _isApplyingEnglishInputMode;
 
-        private bool _mangaCenterPending;
-
-        // 非客户区命中测试常量
         private const int WM_NCHITTEST = 0x0084;
         private const int WM_SIZING = 0x0214;
         private const int WM_ENTERSIZEMOVE = 0x0231;
@@ -114,22 +126,28 @@ namespace ImageViewer.Views
         private Storyboard? _resizeFreezeStoryboard;
         private Visibility _mainLayoutVisibilityBeforeResize = Visibility.Visible;
 
-        // 全屏模式下缩略图栏自动显示相关
-        private const double FullScreenBarTriggerZone = 60; // 触发区域像素
+        private const double FullScreenBarTriggerZone = 60;
         private bool _isFullScreenBarVisible;
         private readonly DispatcherTimer _fullScreenBarHideTimer;
 
         public MainWindow()
         {
+            StartupTrace.Log("MainWindow 建構開始");
+            DataContextChanged += TraceFirstDataContext;
             InitializeComponent();
+            StartupTrace.Log("MainWindow.InitializeComponent 完成（XAML 與 ViewModel）");
+            ApplyWindowChrome();
+            StartupAssets.ApplyTitleIcon(TitleIcon);
 
             FolderSwitchListBox.ItemsSource = _folderSwitchVisibleEntries;
 
             ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+            ViewModel.Settings.PropertyChanged += Settings_PropertyChanged;
+            InitializeMangaView();
+            Effects.SharpenEffect.ShaderFailed += SharpenEffect_ShaderFailed;
             ViewModel.BatchPrintRequested += ViewModel_BatchPrintRequested;
             ViewModel.BatchRenameRequested += ViewModel_BatchRenameRequested;
             ViewModel.BatchZipRequested += ViewModel_BatchZipRequested;
-            // 初始化光标自动隐藏计时器
             _cursorHideTimer = new DispatcherTimer
             {
                 Interval = _cursorHideDelay
@@ -140,57 +158,372 @@ namespace ImageViewer.Views
                 Interval = TimeSpan.FromMilliseconds(16)
             };
             _mangaAutoScrollTimer.Tick += MangaAutoScrollTimer_Tick;
+            _mangaMiddleAutoScrollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _mangaMiddleAutoScrollTimer.Tick += MangaMiddleAutoScrollTimer_Tick;
+            _thumbnailPriorityTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(120)
+            };
+            _thumbnailPriorityTimer.Tick += (_, _) =>
+            {
+                _thumbnailPriorityTimer.Stop();
+                var listBox = _pendingThumbnailPriorityList;
+                _pendingThumbnailPriorityList = null;
+                if (listBox != null)
+                {
+                    PrioritizeVisibleThumbnails(listBox);
+                }
+            };
             _fullScreenBarHideTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(1)
             };
             _fullScreenBarHideTimer.Tick += FullScreenBarHideTimer_Tick;
+
+            RestoreWindowPlacement();
+            _hasRestoredWindowPlacement = true;
+
             ContentRendered += (s, e) =>
             {
+                StartupTrace.Log("ContentRendered（第一格已繪製）");
                 if (Opacity < 1)
                 {
                     FadeInWindow();
                 }
 
+                RevealImageAfterStartupLayout();
             };
+        }
+
+        private static readonly TimeSpan StartupMaxWaitForImage = TimeSpan.FromMilliseconds(800);
+        private static readonly TimeSpan StartupRevealSafetyTimeout = TimeSpan.FromSeconds(3);
+
+        private bool _isStartupRevealPending;
+        private bool _startupWaitForImage;
+        private bool _isWindowCloaked;
+        private int _startupTraceFrames;
+
+        internal void PrepareStartupReveal(bool waitForImage)
+        {
+            _isStartupRevealPending = true;
+            _startupWaitForImage = waitForImage;
+            if (StartupTrace.IsActive)
+            {
+                CompositionTarget.Rendering += TraceStartupFrame;
+            }
+
+            var safety = new DispatcherTimer { Interval = StartupRevealSafetyTimeout };
+            safety.Tick += (_, _) =>
+            {
+                safety.Stop();
+                FinishStartupReveal("保險計時器");
+            };
+            safety.Start();
+        }
+
+        private async void RevealImageAfterStartupLayout()
+        {
+            if (!_isStartupRevealPending)
+            {
+                return;
+            }
+
+            if (ViewModel.DisplayImage != null || !_startupWaitForImage)
+            {
+                FinishStartupReveal(ViewModel.DisplayImage != null ? "首格已含圖片" : "未帶檔案");
+                return;
+            }
+
+            if (_startupWaitForImage && ViewModel.DisplayImage == null)
+            {
+                await Task.WhenAny(WaitForFirstDisplayImageAsync(), Task.Delay(StartupMaxWaitForImage));
+            }
+
+            ApplyFitToWindowNow();
+
+            await WaitForNextFrameAsync();
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            FinishStartupReveal(ViewModel.DisplayImage != null ? "圖片已繪製" : "等待圖片逾時");
+        }
+
+        private void FinishStartupReveal(string reason)
+        {
+            if (!_isStartupRevealPending)
+            {
+                return;
+            }
+
+            _isStartupRevealPending = false;
+            SetWindowCloaked(false);
+            RenderWarmup.Stop();
+            StartupTrace.Log($"顯示視窗（{reason}）zoom={ViewModel.ZoomLevel:F4} 檢視區={ImageScrollViewer.ActualWidth:F0}x{ImageScrollViewer.ActualHeight:F0} 有圖={(ViewModel.DisplayImage != null)}");
+        }
+
+        private Task WaitForNextFrameAsync()
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            EventHandler? handler = null;
+            handler = (_, _) =>
+            {
+                CompositionTarget.Rendering -= handler;
+                tcs.TrySetResult();
+            };
+            CompositionTarget.Rendering += handler;
+            return tcs.Task;
+        }
+
+        private void SetWindowCloaked(bool cloaked)
+        {
+            if (_isWindowCloaked == cloaked)
+            {
+                return;
+            }
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+
+            int value = cloaked ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref value, sizeof(int)) == 0)
+            {
+                _isWindowCloaked = cloaked;
+            }
+        }
+
+        private const int DWMWA_CLOAK = 13;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        private void TraceStartupFrame(object? sender, EventArgs e)
+        {
+            if (!StartupTrace.IsActive || ++_startupTraceFrames > 60)
+            {
+                CompositionTarget.Rendering -= TraceStartupFrame;
+                return;
+            }
+
+            StartupTrace.Log(
+                $"影格 {_startupTraceFrames}: 視窗={WindowState} {ActualWidth:F0}x{ActualHeight:F0} " +
+                $"檢視區={ImageScrollViewer.ActualWidth:F0}x{ImageScrollViewer.ActualHeight:F0} " +
+                $"zoom={ViewModel.ZoomLevel:F4} 隱藏中={_isWindowCloaked} 有圖={(ViewModel.DisplayImage != null)}");
         }
 
         internal Task LoadStartupFileAsync(string filePath)
         {
-            return ViewModel.LoadImageFromPath(filePath);
+            return LoadExternalFileAsync(filePath);
         }
 
+        internal async Task LoadExternalFileAsync(string filePath, bool bringToFront = true)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            {
+                if (bringToFront) BringToFront();
+                return;
+            }
 
-        /// <summary>
-        /// 窗口源初始化完成时触发 - 这是窗口句柄创建后的最早时机
-        /// 用于恢复窗口位置和显示窗口
-        /// </summary>
+            var normalizedPath = Path.GetFullPath(filePath);
+            if (bringToFront) BringToFront();
+
+            if (_externalOpenInProgressPath != null)
+            {
+                if (!string.Equals(_externalOpenInProgressPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _pendingExternalOpenPath = normalizedPath;
+                }
+                return;
+            }
+
+            var nextPath = normalizedPath;
+            try
+            {
+                while (nextPath != null)
+                {
+                    _externalOpenInProgressPath = nextPath;
+                    if (!IsShowingFile(nextPath))
+                    {
+                        await ViewModel.LoadImageFromPath(nextPath);
+                    }
+
+                    nextPath = _pendingExternalOpenPath;
+                    _pendingExternalOpenPath = null;
+                }
+            }
+            finally
+            {
+                _externalOpenInProgressPath = null;
+                _pendingExternalOpenPath = null;
+            }
+        }
+
+        internal Task WaitForFirstDisplayImageAsync()
+        {
+            if (ViewModel.DisplayImage != null)
+            {
+                return Task.CompletedTask;
+            }
+
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            PropertyChangedEventHandler? handler = null;
+            handler = (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainViewModel.DisplayImage) && ViewModel.DisplayImage != null)
+                {
+                    ViewModel.PropertyChanged -= handler;
+                    tcs.TrySetResult();
+                }
+            };
+            ViewModel.PropertyChanged += handler;
+            return tcs.Task;
+        }
+
+        private bool IsShowingFile(string normalizedPath)
+        {
+            var currentPath = ViewModel.CurrentImage?.FilePath;
+            return !string.IsNullOrWhiteSpace(currentPath) &&
+                   string.Equals(Path.GetFullPath(currentPath), normalizedPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal void BringToFront()
+        {
+            if (!IsVisible)
+            {
+                Show();
+            }
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (WindowState == WindowState.Minimized)
+            {
+                if (hwnd != IntPtr.Zero)
+                {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+                else
+                {
+                    WindowState = WindowState.Normal;
+                }
+            }
+
+            Activate();
+            if (hwnd != IntPtr.Zero)
+            {
+                SetForegroundWindow(hwnd);
+            }
+        }
+
+        private const int SW_RESTORE = 9;
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        private void TraceXamlSection(object? sender, EventArgs e)
+        {
+            if (!StartupTrace.IsActive)
+            {
+                return;
+            }
+
+            var name = sender switch
+            {
+                FrameworkElement element => string.IsNullOrEmpty(element.Name) ? element.Uid : element.Name,
+                FrameworkContentElement contentElement => contentElement.Name,
+                _ => sender?.GetType().Name
+            };
+            StartupTrace.Log($"XAML 區塊建立完成：{name}");
+        }
+
+        private void ApplyWindowChrome()
+        {
+            StartupTrace.Log("WindowChrome 設定開始");
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
+            {
+                CaptionHeight = 40,
+                ResizeBorderThickness = new Thickness(8),
+                GlassFrameThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false
+            });
+            StartupTrace.Log("WindowChrome 設定完成");
+        }
+
+        private void TraceFirstDataContext(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            DataContextChanged -= TraceFirstDataContext;
+            StartupTrace.Log("XAML：DataContext 已設定");
+        }
+
+        private readonly HashSet<int> _tracedStartupMessages = new();
+
+        private void TraceStartupWindowMessage(int msg)
+        {
+            if (!StartupTrace.IsActive)
+            {
+                return;
+            }
+
+            string? name = msg switch
+            {
+                0x0005 => "WM_SIZE",
+                0x0006 => "WM_ACTIVATE",
+                0x000F => "WM_PAINT",
+                0x0014 => "WM_ERASEBKGND",
+                0x0018 => "WM_SHOWWINDOW",
+                0x001C => "WM_ACTIVATEAPP",
+                0x0046 => "WM_WINDOWPOSCHANGING",
+                0x0047 => "WM_WINDOWPOSCHANGED",
+                0x0083 => "WM_NCCALCSIZE",
+                0x0085 => "WM_NCPAINT",
+                0x0086 => "WM_NCACTIVATE",
+                0x0007 => "WM_SETFOCUS",
+                0x031E => "WM_DWMCOMPOSITIONCHANGED",
+                0x02E0 => "WM_DPICHANGED",
+                _ => null
+            };
+
+            if (name != null && _tracedStartupMessages.Add(msg))
+            {
+                StartupTrace.Log($"視窗訊息（第一次）：{name}");
+            }
+        }
+
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
 
+            StartupTrace.Log("OnSourceInitialized（視窗控制代碼已建立）");
+            if (_isStartupRevealPending)
+            {
+                SetWindowCloaked(true);
+            }
 
-            // 防止重复恢复窗口位置
-            if (_hasRestoredWindowPlacement)
-                return;
-            // 恢复上次保存的窗口位置和大小
-            RestoreWindowPlacement();
-            _hasRestoredWindowPlacement = true;
+            if (!_hasRestoredWindowPlacement)
+            {
+                RestoreWindowPlacement();
+                _hasRestoredWindowPlacement = true;
+            }
 
-            // 处理非客户区命中，确保上下边框可缩放
-            // 注册窗口消息钩子，处理自定义命中测试
             if (PresentationSource.FromVisual(this) is HwndSource source)
             {
                 source.AddHook(WindowProc);
             }
 
+            StartupTrace.Log("OnSourceInitialized 結束");
+
         }
-        #region 非客户区命中测试
-        /// <summary>
-        /// 自定义命中测试，保证上下边缘也能触发窗口缩放
-        /// </summary>
         private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            TraceStartupWindowMessage(msg);
+
             switch (msg)
             {
                 case WM_NCHITTEST:
@@ -261,9 +594,7 @@ namespace ImageViewer.Views
             int y = unchecked((short)(((long)lParam >> 16) & 0xFFFF));
             return new Point(x, y);
         }
-        #endregion
 
-        #region Resize Freeze (reduce jitter during window sizing)
         private bool IsResizeFreezeEnabled()
         {
             try
@@ -485,11 +816,7 @@ namespace ImageViewer.Views
                 _resizeFreezeStoryboard = null;
             }
         }
-        #endregion
 
-        /// <summary>
-        /// 恢复窗口位置和大小 - 从设置中读取上次保存的窗口状态
-        /// </summary>
         private void RestoreWindowPlacement()
         {
             if (!ViewModel.Settings.RememberWindowPosition)
@@ -502,34 +829,25 @@ namespace ImageViewer.Views
             if (ViewModel.Settings.WindowLeft >= 0)
                 Left = ViewModel.Settings.WindowLeft;
 
-            // 恢复窗口顶部位置
             if (ViewModel.Settings.WindowTop >= 0)
                 Top = ViewModel.Settings.WindowTop;
-            // 恢复窗口最大化状态
             if (ViewModel.Settings.IsMaximized)
                 WindowState = WindowState.Maximized;
         }
 
-
-        /// <summary>
-        /// 窗口淡入动画 - 使窗口平滑显示，避免突兀的白屏
-        /// </summary>
         private void FadeInWindow()
         {
             const double durationMs = 120;
-            // 清除之前的动画
             BeginAnimation(OpacityProperty, null);
             var animation = new DoubleAnimation
             {
-                From = 0, // 从完全透明开始，避免显示初始化白屏
-                To = 1,  // 到完全不透明结束
+                From = 0,
+                To = 1,
                 Duration = TimeSpan.FromMilliseconds(durationMs),
-                EasingFunction = new QuadraticEase() // 使用二次缓动函数，使动画更平滑
+                EasingFunction = new QuadraticEase()
             };
             BeginAnimation(OpacityProperty, animation);
         }
-
-        #region 快捷键处理（仅窗口内生效）
 
         private static bool IsTypingTextInput()
         {
@@ -608,7 +926,6 @@ namespace ImageViewer.Views
             }
         }
 
-        #region Win32 IME API
         [DllImport("imm32.dll")]
         private static extern IntPtr ImmGetContext(IntPtr hWnd);
 
@@ -625,9 +942,6 @@ namespace ImageViewer.Views
         private static extern bool ImmGetConversionStatus(IntPtr hIMC, out int fdwConversion, out int fdwSentence);
 
         private const int IME_CMODE_ALPHANUMERIC = 0x0000;
-        #endregion
-
-
 
         private void ApplyEnglishInputModeForWindow()
         {
@@ -639,26 +953,22 @@ namespace ImageViewer.Views
             _isApplyingEnglishInputMode = true;
             try
             {
-                // === 策略 1：WPF InputLanguageManager 切换到英文键盘 ===
                 var english = GetPreferredEnglishInputLanguage();
                 if (english != null)
                 {
                     InputLanguageManager.Current.CurrentInputLanguage = english;
                 }
 
-                // === 策略 2：WPF InputMethod 关闭 IME ===
                 InputMethod.SetPreferredImeState(this, InputMethodState.Off);
                 if (Keyboard.FocusedElement is DependencyObject focusedElement)
                 {
                     InputMethod.SetPreferredImeState(focusedElement, InputMethodState.Off);
                 }
 
-                // === 策略 3：Win32 API 强制关闭 IME 并切换到英文模式 ===
                 ForceDisableImeViaWin32();
             }
             catch
             {
-                // 输入法操作不应导致崩溃
             }
             finally
             {
@@ -666,10 +976,6 @@ namespace ImageViewer.Views
             }
         }
 
-        /// <summary>
-        /// 通过 Win32 IMM API 强制关闭 IME 输入法，切换到英文（半角）模式。
-        /// 这是最可靠的手段，能覆盖搜狗、微软拼音等第三方输入法。
-        /// </summary>
         private void ForceDisableImeViaWin32()
         {
             try
@@ -687,10 +993,8 @@ namespace ImageViewer.Views
 
                 try
                 {
-                    // 关闭 IME（中文输入状态 → 英文直接输入）
                     ImmSetOpenStatus(hIMC, false);
 
-                    // 额外：将转换模式强制设为英文/半角
                     ImmGetConversionStatus(hIMC, out int currentConversion, out int currentSentence);
                     if (currentConversion != IME_CMODE_ALPHANUMERIC)
                     {
@@ -704,16 +1008,12 @@ namespace ImageViewer.Views
             }
             catch
             {
-                // Win32 调用失败不影响程序运行
             }
         }
         internal void ApplyStartupEnglishInputMode()
         {
-            // 立即尝试一次
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
-            // 窗口渲染完成后再试
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ApplyEnglishInputModeForWindow));
-            // 延迟 300ms 再试一次（某些输入法会在窗口显示后才激活）
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
             {
                 await Task.Delay(300);
@@ -745,14 +1045,12 @@ namespace ImageViewer.Views
                         case Key.Left:
                         case Key.Up:
                         case Key.PageUp:
-                            PauseMangaAutoScrollForUserInteraction();
-                            ViewModel.GoPreviousCommand?.Execute(null);
+                            GoMangaPage(-1);
                             return true;
                         case Key.Right:
                         case Key.Down:
                         case Key.PageDown:
-                            PauseMangaAutoScrollForUserInteraction();
-                            ViewModel.GoNextCommand?.Execute(null);
+                            GoMangaPage(1);
                             return true;
                     }
                 }
@@ -805,6 +1103,17 @@ namespace ImageViewer.Views
             if (typingText)
             {
                 return false;
+            }
+
+            if (ViewModel.ShowWaterfallView && WaterfallViewControl != null &&
+                WaterfallViewControl.HandleKey(key, modifiers))
+            {
+                return true;
+            }
+
+            if (TryHandleMangaPageKey(key, modifiers))
+            {
+                return true;
             }
 
             if (modifiers == ModifierKeys.None)
@@ -866,6 +1175,9 @@ namespace ImageViewer.Views
                     case Key.S:
                         ViewModel.ToggleSlideShowCommand?.Execute(null);
                         return true;
+                    case Key.E:
+                        ViewModel.ToggleSharpenCommand?.Execute(null);
+                        return true;
                     case Key.Add:
                     case Key.OemPlus:
                         PauseMangaAutoScrollForUserInteraction();
@@ -898,7 +1210,8 @@ namespace ImageViewer.Views
                 return false;
             }
 
-            if (!MangaScrollViewer.IsLoaded || !MangaScrollViewer.IsVisible)
+            var mangaScrollViewer = TryGetMangaScrollViewer();
+            if (mangaScrollViewer == null || !mangaScrollViewer.IsLoaded || !mangaScrollViewer.IsVisible)
             {
                 return true;
             }
@@ -910,34 +1223,24 @@ namespace ImageViewer.Views
 
             direction = Math.Sign(direction);
             var step = Math.Clamp(ViewModel.Settings.MangaKeyboardScrollStep, minStep, maxStep);
-            var targetOffset = MangaScrollViewer.VerticalOffset + (direction * step);
-            targetOffset = Math.Max(0, Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight));
             PauseMangaAutoScrollForUserInteraction();
-            MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
+            ScrollMangaBy(direction * step);
             return true;
         }
 
-        #endregion
-
-        #region 窗口标题栏事件处理
-        /// <summary>
-        /// 标题栏鼠标左键按下事件 - 处理拖动和双击最大化
-        /// </summary>
         private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ClickCount == 2)
-            {// 双击标题栏 - 切换最大化/还原
+            {
                 MaximizeButton_Click(sender, e);
             }
             else
-            { // 单击拖动 - 移动窗口
+            {
                 if (WindowState == WindowState.Maximized)
                 {
-                    // 保存当前鼠标位置（相对于窗口）
                     _dragStartMousePosition = e.GetPosition(this);
                     _isDraggingMaximizedWindow = true;
 
-                    // 捕获鼠标以便跟踪移动
                     TitleBar.CaptureMouse();
                 }
                 else
@@ -948,9 +1251,6 @@ namespace ImageViewer.Views
             }
         }
 
-        /// <summary>
-        /// 标题栏鼠标释放事件
-        /// </summary>
         private void TitleBar_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (_isDraggingMaximizedWindow)
@@ -961,100 +1261,128 @@ namespace ImageViewer.Views
             _isNormalWindowDragging = false;
         }
 
-        /// <summary>
-        /// 标题栏鼠标移动事件
-        /// </summary>
         private void TitleBar_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
         {
             if (_isDraggingMaximizedWindow && e.LeftButton == MouseButtonState.Pressed)
             {
                 Point currentMousePosition = e.GetPosition(this);
 
-                // 计算鼠标移动距离
                 double deltaX = currentMousePosition.X - _dragStartMousePosition.X;
                 double deltaY = currentMousePosition.Y - _dragStartMousePosition.Y;
 
-                // 当鼠标移动超过一定阈值时，恢复窗口大小并开始拖动
                 if (Math.Abs(deltaX) > 5 || Math.Abs(deltaY) > 5)
                 {
                     RestoreAndDragMaximizedWindow(currentMousePosition);
                 }
             }
         }
-        /// <summary>
-        /// 最小化按钮点击事件
-        /// </summary>
+        private void UpdateMaximizeGlyph()
+        {
+            var maximized = WindowState == WindowState.Maximized;
+            MaximizeIcon_Normal.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+            MaximizeIcon_Restore.Visibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+            MaximizeButton.SetResourceReference(ToolTipProperty, maximized ? "WindowButton_Restore" : "WindowButton_Maximize");
+        }
+
+        private const double CompactToolbarWidth = 1000;
+
+        public static readonly DependencyProperty IsCompactToolbarProperty =
+            DependencyProperty.Register(nameof(IsCompactToolbar), typeof(bool), typeof(MainWindow), new PropertyMetadata(false));
+
+        public bool IsCompactToolbar
+        {
+            get => (bool)GetValue(IsCompactToolbarProperty);
+            set => SetValue(IsCompactToolbarProperty, value);
+        }
+
+        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+        {
+            base.OnRenderSizeChanged(sizeInfo);
+            var compact = sizeInfo.NewSize.Width < CompactToolbarWidth;
+            if (compact != IsCompactToolbar)
+            {
+                IsCompactToolbar = compact;
+            }
+        }
+
+        private void ToolbarMoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement button && button.ContextMenu is { } menu)
+            {
+                menu.PlacementTarget = button;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            }
+        }
+
+        private void MainContextMenu_ButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.ContextMenu menu
+                && e.OriginalSource is DependencyObject source
+                && !Controls.MenuAssist.GetKeepsMenuOpen(source))
+            {
+                menu.IsOpen = false;
+            }
+        }
+
+        private void UpdateWindowTitle()
+        {
+            var appTitle = TryFindResource("App_Title") as string ?? "漫遊";
+            var fileName = ViewModel.CurrentImage?.FileName;
+            Title = string.IsNullOrEmpty(fileName) ? appTitle : $"{fileName} - {appTitle}";
+        }
+
         private void MinimizeButton_Click(object sender, RoutedEventArgs e)
         {
             WindowState = WindowState.Minimized;
         }
-        /// <summary>
-        /// 最大化/还原按钮点击事件
-        /// </summary>
         private void MaximizeButton_Click(object sender, RoutedEventArgs e)
         {
             if (WindowState == WindowState.Maximized)
             {
                 WindowState = WindowState.Normal;
 
-                MaximizeIcon_Normal.Visibility = Visibility.Visible;
-                MaximizeIcon_Restore.Visibility = Visibility.Collapsed;
+                UpdateMaximizeGlyph();
             }
             else
             {
                 WindowState = WindowState.Maximized;
 
-                MaximizeIcon_Normal.Visibility = Visibility.Collapsed;
-                MaximizeIcon_Restore.Visibility = Visibility.Visible;
+                UpdateMaximizeGlyph();
             }
         }
 
-        /// <summary>
-        /// 恢复最大化窗口并开始拖动
-        /// </summary>
         private void RestoreAndDragMaximizedWindow(Point currentMousePos)
         {
             _isDraggingMaximizedWindow = false;
             TitleBar.ReleaseMouseCapture();
 
-            // 获取屏幕上的鼠标位置
             var screenPoint = PointToScreen(currentMousePos);
 
-            // 计算恢复后窗口的合适大小（约为屏幕的75%）
             var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)screenPoint.X, (int)screenPoint.Y));
             double targetWidth = screen.WorkingArea.Width * 0.5;
             double targetHeight = screen.WorkingArea.Height * 0.75;
 
-            // 计算鼠标在窗口宽度中的相对位置比例
             double relativeX = currentMousePos.X / ActualWidth;
 
-            // 恢复到正常状态
             WindowState = WindowState.Normal;
 
-            // 更新最大化按钮图标
-            MaximizeIcon_Normal.Visibility = Visibility.Visible;
-            MaximizeIcon_Restore.Visibility = Visibility.Collapsed;
+            UpdateMaximizeGlyph();
 
-            // 强制更新布局以获取新的窗口大小
             UpdateLayout();
 
-            // 设置恢复后的窗口大小
             Width = targetWidth;
             Height = targetHeight;
 
-            // 计算新的窗口位置，使鼠标保持在标题栏的相对位置
             double newLeft = screenPoint.X - (targetWidth * relativeX);
             double newTop = screenPoint.Y - currentMousePos.Y;
 
-            // 确保窗口不会超出屏幕边界
             newLeft = Math.Max(screen.WorkingArea.Left, Math.Min(newLeft, screen.WorkingArea.Right - targetWidth));
             newTop = Math.Max(screen.WorkingArea.Top, Math.Min(newTop, screen.WorkingArea.Bottom - targetHeight));
 
-            // 设置窗口位置
             Left = newLeft;
             Top = newTop;
 
-            // 开始拖动窗口
             try
             {
                 DragMove();
@@ -1064,24 +1392,18 @@ namespace ImageViewer.Views
             }
         }
 
-
-        /// <summary>
-        /// 关闭按钮点击事件
-        /// </summary>
         private void CloseButton_Click(object sender, RoutedEventArgs e)
         {
             Close();
         }
 
-        #endregion
-
-        #region  窗口事件处理
+        private bool _hasLoggedFirstActivation;
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            StartupTrace.Log("Window_Loaded（第一次排版完成）");
             ScheduleFitToWindowUpdate();
         }
-
 
         private void OpenSettingsMenuItem_Click(object sender, RoutedEventArgs e)
         {
@@ -1099,6 +1421,7 @@ namespace ImageViewer.Views
             {
                 Owner = this
             };
+            settingsWindow.SetSharpenPreviewSource(ViewModel.DisplayImage);
             if (openFavorites)
             {
                 settingsWindow.OpenFavoritesPage();
@@ -1107,39 +1430,29 @@ namespace ImageViewer.Views
             ThemeManager.Apply(ViewModel.Settings.Theme);
         }
 
-        #region 打印功能
-
-        /// <summary>
-        /// 打印按钮点击事件
-        /// </summary>
         private void PrintButton_Click(object sender, RoutedEventArgs e)
         {
             OpenPrintWindow();
         }
 
-        /// <summary>
-        /// 打印菜单项点击事件
-        /// </summary>
         private void PrintMenuItem_Click(object sender, RoutedEventArgs e)
         {
             OpenPrintWindow();
         }
 
-        /// <summary>
-        /// 打开打印窗口
-        /// </summary>
-        private void OpenPrintWindow()
+        private async void OpenPrintWindow()
         {
-            if (ViewModel.DisplayImage == null)
+            var printImage = await ViewModel.GetFullResolutionDisplayImageAsync();
+            if (printImage == null)
             {
-                System.Windows.MessageBox.Show("没有可打印的图片", "提示",
+                System.Windows.MessageBox.Show("沒有可列印的圖片", "提示",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             try
             {
-                var printWindow = new PrintWindow(ViewModel.DisplayImage, ViewModel.CurrentImage?.FilePath)
+                var printWindow = new PrintWindow(printImage, ViewModel.CurrentImage?.FilePath)
                 {
                     Owner = this
                 };
@@ -1147,7 +1460,7 @@ namespace ImageViewer.Views
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"打开打印窗口失败: {ex.Message}", "错误",
+                System.Windows.MessageBox.Show($"開啟列印視窗失敗: {ex.Message}", "錯誤",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -1156,7 +1469,7 @@ namespace ImageViewer.Views
         {
             if (images == null || images.Count == 0)
             {
-                ViewModel.StatusMessage = "没有可打印的图片";
+                ViewModel.StatusMessage = "沒有可列印的圖片";
                 return;
             }
 
@@ -1168,7 +1481,7 @@ namespace ImageViewer.Views
 
             if (printable.Count == 0)
             {
-                ViewModel.StatusMessage = "没有可打印的图片";
+                ViewModel.StatusMessage = "沒有可列印的圖片";
                 return;
             }
 
@@ -1183,9 +1496,9 @@ namespace ImageViewer.Views
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"打开批量打印失败: {ex.Message}", "错误",
+                System.Windows.MessageBox.Show($"開啟批次列印失敗: {ex.Message}", "錯誤",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                ViewModel.StatusMessage = $"打开批量打印失败: {ex.Message}";
+                ViewModel.StatusMessage = $"開啟批次列印失敗: {ex.Message}";
                 return;
             }
 
@@ -1198,16 +1511,16 @@ namespace ImageViewer.Views
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"打开批量打印失败: {ex.Message}", "错误",
+                System.Windows.MessageBox.Show($"開啟批次列印失敗: {ex.Message}", "錯誤",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                ViewModel.StatusMessage = $"打开批量打印失败: {ex.Message}";
+                ViewModel.StatusMessage = $"開啟批次列印失敗: {ex.Message}";
                 return;
             }
 
             var selected = dialog.GetSelectedImages();
             if (selected.Count == 0)
             {
-                ViewModel.StatusMessage = "没有可打印的图片";
+                ViewModel.StatusMessage = "沒有可列印的圖片";
                 return;
             }
 
@@ -1248,15 +1561,15 @@ namespace ImageViewer.Views
             var totalSkipped = skipped + failed;
             if (printed == 0)
             {
-                ViewModel.StatusMessage = "没有可打印的图片";
+                ViewModel.StatusMessage = "沒有可列印的圖片";
             }
             else if (totalSkipped > 0)
             {
-                ViewModel.StatusMessage = $"已发送打印任务: {printed} 张，跳过 {totalSkipped} 张";
+                ViewModel.StatusMessage = $"已傳送列印任務: {printed} 張，跳過 {totalSkipped} 張";
             }
             else
             {
-                ViewModel.StatusMessage = $"已发送打印任务: {printed} 张";
+                ViewModel.StatusMessage = $"已傳送列印任務: {printed} 張";
             }
         }
 
@@ -1291,7 +1604,7 @@ namespace ImageViewer.Views
         {
             if (images == null || images.Count == 0)
             {
-                ViewModel.StatusMessage = "没有可重命名的图片";
+                ViewModel.StatusMessage = "沒有可重新命名的圖片";
                 return;
             }
 
@@ -1310,7 +1623,7 @@ namespace ImageViewer.Views
         {
             if (request == null || request.Images.Count == 0)
             {
-                ViewModel.StatusMessage = "没有可压缩的图片";
+                ViewModel.StatusMessage = "沒有可壓縮的圖片";
                 return;
             }
 
@@ -1378,17 +1691,11 @@ namespace ImageViewer.Views
             return "images.zip";
         }
 
-        #endregion
-
-        /// <summary>
-        /// 窗口关闭事件 - 保存设置和清理资源
-        /// </summary>
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             ViewModel.BatchPrintRequested -= ViewModel_BatchPrintRequested;
             ViewModel.BatchRenameRequested -= ViewModel_BatchRenameRequested;
             ViewModel.BatchZipRequested -= ViewModel_BatchZipRequested;
-
 
             if (_isResizeFreezeActive)
             {
@@ -1401,17 +1708,18 @@ namespace ImageViewer.Views
                 ExitFullScreen();
             }
 
-            // 停止全屏栏隐藏计时器
             _fullScreenBarHideTimer?.Stop();
             _mangaAutoScrollTimer?.Stop();
+            _thumbnailPriorityTimer.Stop();
+            StopMangaMiddleAutoScroll();
 
             _folderSwitchThumbnailCts?.Cancel();
             _folderSwitchThumbnailCts?.Dispose();
             _folderSwitchImageService.Dispose();
+            _batchPrintImageService.Dispose();
 
-            // 保存当前窗口位置和大小
             if (ViewModel.Settings.RememberWindowPosition)
-            {// 如果窗口不是最大化状态，保存实际位置和大小
+            {
                 ViewModel.Settings.WindowWidth = Width;
                 ViewModel.Settings.WindowHeight = Height;
                 ViewModel.Settings.WindowLeft = Left;
@@ -1419,29 +1727,17 @@ namespace ImageViewer.Views
                 ViewModel.Settings.IsMaximized = WindowState == WindowState.Maximized;
             }
 
-
-
-            // 保存设置到文件
-            ViewModel.SaveSettings();
             ViewModel.Dispose();
         }
 
         private void Window_StateChanged(object sender, EventArgs e)
         {
-            if (WindowState == WindowState.Maximized)
+            if (StartupTrace.IsActive)
             {
-
-
-                MaximizeIcon_Normal.Visibility = Visibility.Visible;
-                MaximizeIcon_Restore.Visibility = Visibility.Collapsed;
+                StartupTrace.Log($"WindowState = {WindowState}");
             }
-            else
-            {
 
-
-                MaximizeIcon_Normal.Visibility = Visibility.Collapsed;
-                MaximizeIcon_Restore.Visibility = Visibility.Visible;
-            }
+            UpdateMaximizeGlyph();
 
         }
 
@@ -1467,6 +1763,16 @@ namespace ImageViewer.Views
                 else if (ViewModel.IsSlideShowActive)
                 {
                     ViewModel.ToggleSlideShowCommand.Execute(null);
+                    e.Handled = true;
+                }
+                else if (ViewModel.ShowWaterfallView)
+                {
+                    ViewModel.ShowWaterfallView = false;
+                    e.Handled = true;
+                }
+                else if (ViewModel.ReturnToWaterfallOnEscape)
+                {
+                    ViewModel.ShowWaterfallView = true;
                     e.Handled = true;
                 }
                 else
@@ -1566,6 +1872,8 @@ namespace ImageViewer.Views
 
         private async void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
+            StopMangaMiddleAutoScroll();
+
             if (ViewModel.IsRenamingFileName)
             {
                 return;
@@ -1649,7 +1957,7 @@ namespace ImageViewer.Views
             var entries = BuildFavoriteFolderSwitchEntries();
             if (entries.Count == 0)
             {
-                ViewModel.StatusMessage = "暂无收藏文件夹";
+                ViewModel.StatusMessage = "暫無收藏資料夾";
                 return;
             }
 
@@ -1658,7 +1966,7 @@ namespace ImageViewer.Views
             _folderSwitchSelectedIndex = GetFavoriteFolderSelectionIndex(entries);
             _folderSwitchWindowStart = 0;
 
-            FolderSwitchBasePathText.Text = $"共 {entries.Count} 个收藏文件夹";
+            FolderSwitchBasePathText.Text = $"共 {entries.Count} 個收藏資料夾";
 
             _isFolderSwitchOpen = true;
             FolderSwitchOverlay.Visibility = Visibility.Visible;
@@ -1724,7 +2032,7 @@ namespace ImageViewer.Views
 
                 if (!entry.Exists || (!Directory.Exists(entry.FullPath) && !File.Exists(entry.FullPath)))
                 {
-                    ViewModel.StatusMessage = "收藏路径不存在";
+                    ViewModel.StatusMessage = "收藏路徑不存在";
                     return;
                 }
 
@@ -1739,7 +2047,7 @@ namespace ImageViewer.Views
             }
             catch (Exception ex)
             {
-                ViewModel.StatusMessage = $"切换目录失败: {ex.Message}";
+                ViewModel.StatusMessage = $"切換目錄失敗: {ex.Message}";
             }
             finally
             {
@@ -2197,50 +2505,38 @@ namespace ImageViewer.Views
             return string.IsNullOrWhiteSpace(name) ? fullPath : name;
         }
 
-        /// <summary>
-        /// 窗口激活事件 - 窗口获得焦点时触发
-        /// </summary>
         private void Window_Activated(object sender, EventArgs e)
         {
-            // 每次窗口激活（从其他应用切回来）时，重新强制英文模式。
-            // 因为用户可能在其他应用中使用了中文输入法，切回来时 OS 会恢复中文状态。
+            if (!_hasLoggedFirstActivation)
+            {
+                _hasLoggedFirstActivation = true;
+                StartupTrace.Log("Window_Activated（第一次）");
+            }
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ApplyEnglishInputModeForWindow));
-            // 再延迟一次，防止某些输入法在激活后才切换
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
             {
                 await Task.Delay(150);
-                if (IsActive) // 确保窗口仍然是活动的
+                if (IsActive)
                 {
                     ApplyEnglishInputModeForWindow();
                 }
             }));
         }
 
-
-        /// <summary>
-        /// 窗口失活（失去焦点）
-        /// </summary>
         private void Window_Deactivated(object sender, EventArgs e)
         {
-            // 失焦时仅关闭浮层，避免留在后台。
             CloseFolderSwitchOverlay();
         }
 
-        /// <summary>
-        /// 鼠标移动事件 - 用于自动隐藏光标
-        /// </summary>
         private void Window_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
         {
-            // 处理最大化窗口的拖动
             if (_isDraggingMaximizedWindow && e.LeftButton == MouseButtonState.Pressed)
             {
                 Point currentMousePosition = e.GetPosition(this);
 
-                // 计算鼠标移动距离
                 double deltaX = currentMousePosition.X - _dragStartMousePosition.X;
                 double deltaY = currentMousePosition.Y - _dragStartMousePosition.Y;
 
-                // 当鼠标移动超过一定阈值时，恢复窗口大小并开始拖动
                 if (Math.Abs(deltaX) > 5 || Math.Abs(deltaY) > 5)
                 {
                     RestoreAndDragMaximizedWindow(currentMousePosition);
@@ -2248,25 +2544,19 @@ namespace ImageViewer.Views
                 return;
             }
 
-            // 处理普通窗口拖动到顶部最大化
             if (_isNormalWindowDragging && e.LeftButton == MouseButtonState.Pressed && WindowState == WindowState.Normal)
             {
-                // 获取屏幕坐标
                 var screenPoint = PointToScreen(e.GetPosition(this));
                 var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)screenPoint.X, (int)screenPoint.Y));
 
-                // 检查是否拖动到屏幕顶部（工作区顶部）
                 if (screenPoint.Y <= screen.WorkingArea.Top + 5)
                 {
-                    // 最大化窗口
                     WindowState = WindowState.Maximized;
-                    MaximizeIcon_Normal.Visibility = Visibility.Collapsed;
-                    MaximizeIcon_Restore.Visibility = Visibility.Visible;
+                    UpdateMaximizeGlyph();
                     _isNormalWindowDragging = false;
                 }
             }
 
-            // 移动鼠标时立即显示，并在幻灯片模式下重启隐藏计时器
             ShowCursor();
 
             if (ViewModel.IsSlideShowActive)
@@ -2278,26 +2568,20 @@ namespace ImageViewer.Views
                 _cursorHideTimer.Stop();
             }
 
-            // 全屏模式下检测鼠标位置，自动显示缩略图栏 ===
             if (ViewModel.IsFullScreen)
             {
                 HandleFullScreenBarVisibility(e.GetPosition(this));
             }
         }
 
-        /// <summary>
-        /// 处理全屏模式下缩略图栏的自动显示/隐藏
-        /// </summary>
         private void HandleFullScreenBarVisibility(Point mousePos)
         {
             bool shouldShow = false;
 
             if (ViewModel.IsMangaMode && ViewModel.Settings.ShowSidebarInMangaFullScreen)
             {
-                // 漫画模式：检测左侧边缘
                 shouldShow = mousePos.X <= FullScreenBarTriggerZone;
 
-                // 如果鼠标在侧边栏上方，也保持显示
                 if (_isFullScreenBarVisible && mousePos.X <= ViewModel.Settings.SidebarWidth)
                 {
                     shouldShow = true;
@@ -2321,10 +2605,8 @@ namespace ImageViewer.Views
 
                 if (useSideLayout)
                 {
-                    // 单图/双页模式侧边栏：检测左侧边缘
                     shouldShow = mousePos.X <= FullScreenBarTriggerZone;
 
-                    // 如果鼠标在侧边栏上方，也保持显示
                     if (_isFullScreenBarVisible && mousePos.X <= ViewModel.Settings.SidebarWidth)
                     {
                         shouldShow = true;
@@ -2341,10 +2623,8 @@ namespace ImageViewer.Views
                 }
                 else
                 {
-                    // 单图/双页模式底边栏：检测底部边缘
                     shouldShow = mousePos.Y >= ActualHeight - FullScreenBarTriggerZone;
 
-                    // 如果鼠标在底边栏上方，也保持显示
                     if (_isFullScreenBarVisible && mousePos.Y >= ActualHeight - ViewModel.Settings.BottomBarHeight)
                     {
                         shouldShow = true;
@@ -2361,9 +2641,6 @@ namespace ImageViewer.Views
                 }
             }
         }
-        /// <summary>
-        /// 显示全屏底边栏
-        /// </summary>
         private void ShowFullScreenBottomBar()
         {
             _fullScreenBarHideTimer.Stop();
@@ -2371,7 +2648,6 @@ namespace ImageViewer.Views
 
             FullScreenBottomBar.IsHitTestVisible = true;
 
-            // 淡入动画
             var animation = new DoubleAnimation
             {
                 To = 1,
@@ -2381,9 +2657,6 @@ namespace ImageViewer.Views
             FullScreenBottomBar.BeginAnimation(OpacityProperty, animation);
         }
 
-        /// <summary>
-        /// 显示全屏侧边栏
-        /// </summary>
         private void ShowFullScreenSidebar()
         {
             _fullScreenBarHideTimer.Stop();
@@ -2391,7 +2664,6 @@ namespace ImageViewer.Views
 
             FullScreenSidebar.IsHitTestVisible = true;
 
-            // 淡入动画
             var animation = new DoubleAnimation
             {
                 To = 1,
@@ -2401,33 +2673,22 @@ namespace ImageViewer.Views
             FullScreenSidebar.BeginAnimation(OpacityProperty, animation);
         }
 
-        /// <summary>
-        /// 启动隐藏计时器
-        /// </summary>
         private void StartFullScreenBarHideTimer()
         {
             _fullScreenBarHideTimer.Stop();
             _fullScreenBarHideTimer.Start();
         }
 
-
-        /// <summary>
-        /// 隐藏计时器触发
-        /// </summary>
         private void FullScreenBarHideTimer_Tick(object? sender, EventArgs e)
         {
             _fullScreenBarHideTimer.Stop();
             HideFullScreenBars();
         }
 
-        /// <summary>
-        /// 隐藏全屏缩略图栏
-        /// </summary>
         private void HideFullScreenBars()
         {
             _isFullScreenBarVisible = false;
 
-            // 淡出动画
             var animation = new DoubleAnimation
             {
                 To = 0,
@@ -2445,12 +2706,8 @@ namespace ImageViewer.Views
             FullScreenSidebar.BeginAnimation(OpacityProperty, animation);
         }
 
-        /// <summary>
-        /// 检查鼠标是否在缩略图栏上
-        /// </summary>
         private bool IsMouseOverThumbnailBar(Point mousePos)
         {
-            // 检查非全屏底边栏
             if (BottomThumbnailBar.Visibility == Visibility.Visible)
             {
                 var barTop = ActualHeight - ViewModel.Settings.BottomBarHeight;
@@ -2458,7 +2715,6 @@ namespace ImageViewer.Views
                     return true;
             }
 
-            // 检查全屏底边栏
             if (FullScreenBottomBar.Visibility == Visibility.Visible &&
                 FullScreenBottomBar.Opacity > 0 &&
                 FullScreenBottomBar.IsHitTestVisible)
@@ -2468,14 +2724,12 @@ namespace ImageViewer.Views
                     return true;
             }
 
-            // 检查侧边栏（非全屏）
             if (MangaSidebar.Visibility == Visibility.Visible)
             {
                 if (mousePos.X <= ViewModel.Settings.SidebarWidth)
                     return true;
             }
 
-            // 检查全屏侧边栏
             if (FullScreenSidebar.Visibility == Visibility.Visible &&
                 FullScreenSidebar.Opacity > 0 &&
                 FullScreenSidebar.IsHitTestVisible)
@@ -2486,21 +2740,18 @@ namespace ImageViewer.Views
 
             return false;
         }
-        /// <summary>
-        /// 鼠标滚轮预览事件
-        /// </summary>
         private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
-            // 如果鼠标在底边栏或侧边栏上，不处理（让底边栏自己处理滚动）
+            StopMangaMiddleAutoScroll();
+
             var mousePos = e.GetPosition(this);
             if (IsMouseOverThumbnailBar(mousePos))
             {
-                return; // 让底边栏/侧边栏自己处理
+                return;
             }
 
             bool ctrlPressed = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
 
-            // Ctrl+滚轮始终是缩放
             if (ctrlPressed)
             {
                 if (ViewModel.ShowWaterfallView)
@@ -2520,23 +2771,27 @@ namespace ImageViewer.Views
                 return;
             }
 
-            // 非Ctrl时，根据设置决定行为
             if (ViewModel.Settings.ScrollWheelBehavior == ScrollWheelBehavior.Navigate)
             {
-                // 翻页模式：非漫画模式下全局翻页
                 if (!ViewModel.IsMangaMode && !ViewModel.ShowWaterfallView)
                 {
                     ViewModel.HandleMouseWheel(e.Delta, ctrlPressed);
                     e.Handled = true;
                 }
+                else if (ViewModel.ShowWaterfallView)
+                {
+                    _waterfallSmoothScroll ??= new SmoothScrollHelper(() => WaterfallViewControl?.ScrollViewer);
+                    e.Handled = TrySmoothScroll(_waterfallSmoothScroll, e.Delta);
+                }
                 else if (ViewModel.IsMangaMode)
                 {
                     PauseMangaAutoScrollForUserInteraction();
+                    _mangaSmoothScroll ??= new SmoothScrollHelper(TryGetMangaScrollViewer);
+                    e.Handled = TrySmoothScroll(_mangaSmoothScroll, e.Delta);
                 }
             }
             else if (ViewModel.Settings.ScrollWheelBehavior == ScrollWheelBehavior.Zoom)
             {
-                // 缩放模式：在PreviewMouseWheel中处理全局缩放，避免被子控件拦截
                 if (ViewModel.ShowWaterfallView)
                 {
                     WaterfallViewControl?.HandleZoomWithMouseWheel(e);
@@ -2553,9 +2808,6 @@ namespace ImageViewer.Views
                 e.Handled = true;
             }
         }
-        /// <summary>
-        /// 光标隐藏计时器触发事件 - 在全屏模式下自动隐藏光标
-        /// </summary>
         private void CursorHideTimer_Tick(object? sender, EventArgs e)
         {
             if (!ViewModel.IsSlideShowActive)
@@ -2591,16 +2843,14 @@ namespace ImageViewer.Views
             Mouse.OverrideCursor = null;
             _isCursorHidden = false;
         }
-        /// <summary>
-        /// 鼠标滚轮事件 - 处理缩放或翻页
-        /// </summary>
         private void Window_MouseWheel(object sender, MouseWheelEventArgs e)
         {
-            // 如果鼠标在底边栏或侧边栏上，不处理（让底边栏自己处理滚动）
+            StopMangaMiddleAutoScroll();
+
             var mousePos = e.GetPosition(this);
             if (IsMouseOverThumbnailBar(mousePos))
             {
-                return; // 底边栏/侧边栏已经通过PreviewMouseWheel处理了滚动
+                return;
             }
 
             bool ctrlPressed = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
@@ -2632,14 +2882,11 @@ namespace ImageViewer.Views
             }
             else
             {
-                // 翻页行为：全局生效
                 ViewModel.HandleMouseWheel(e.Delta, ctrlPressed);
-                e.Handled = true; // 标记事件已处理
+                e.Handled = true;
             }
         }
 
-        /// <summary>
-        /// </summary>
         private void HandleZoomWithMouseWheel(MouseWheelEventArgs e)
         {
             const double ZOOM_FACTOR = 0.1;
@@ -2651,11 +2898,17 @@ namespace ImageViewer.Views
 
             Point mousePos = e.GetPosition(ImageScrollViewer);
 
-            // 计算鼠标在内容空间中的绝对位置（缩放前）
             double mouseContentX = ImageScrollViewer.HorizontalOffset + mousePos.X;
             double mouseContentY = ImageScrollViewer.VerticalOffset + mousePos.Y;
 
             double currentZoom = ViewModel.ZoomLevel;
+
+            if (ViewModel.Settings.SmoothScrollEnabled && currentZoom > 0)
+            {
+                SmoothZoomImage(e.Delta, mousePos, new Point(mouseContentX / currentZoom, mouseContentY / currentZoom));
+                return;
+            }
+
             double delta = e.Delta > 0 ? ZOOM_FACTOR : -ZOOM_FACTOR;
             double newZoom = currentZoom * (1 + delta);
             newZoom = Math.Max(MIN_ZOOM, Math.Min(MAX_ZOOM, newZoom));
@@ -2671,10 +2924,8 @@ namespace ImageViewer.Views
                 ViewModel.FitToWindow = false;
                 ViewModel.ZoomLevel = newZoom;
 
-                // 关键：强制立即更新布局，使ScrollViewer的Extent立即生效
                 ImageScrollViewer.UpdateLayout();
 
-                // 同步计算并设置滚动位置，保持鼠标下内容不变
                 double newOffsetX = mouseContentX * zoomRatio - mousePos.X;
                 double newOffsetY = mouseContentY * zoomRatio - mousePos.Y;
 
@@ -2683,6 +2934,7 @@ namespace ImageViewer.Views
 
                 ImageScrollViewer.ScrollToHorizontalOffset(newOffsetX);
                 ImageScrollViewer.ScrollToVerticalOffset(newOffsetY);
+                SchedulePdfRenderTargetUpdate();
             }
             finally
             {
@@ -2690,47 +2942,69 @@ namespace ImageViewer.Views
             }
         }
 
-        /// <summary>
-        /// </summary>
-        private void HandleMangaZoomWithMouseWheel(MouseWheelEventArgs e)
+        private bool TrySmoothScroll(SmoothScrollHelper helper, int wheelDelta)
         {
-            const double ZOOM_FACTOR = 0.1;
-            const double MIN_ZOOM = 0.1;
-            const double MAX_ZOOM = 10.0;
+            var settings = ViewModel.Settings;
+            if (!settings.SmoothScrollEnabled)
+            {
+                return false;
+            }
 
-            if (ViewModel.Images.Count == 0)
+            helper.Mode = settings.SmoothScrollMode;
+            helper.DurationMs = settings.SmoothScrollDurationMs;
+            return helper.HandleWheel(wheelDelta);
+        }
+
+        private void SmoothZoomImage(int wheelDelta, Point anchorViewport, Point anchorContent)
+        {
+            const double ZoomStepPerNotch = 0.1;
+
+            _imageZoomAnimator ??= new SmoothValueAnimator(
+                () => ViewModel.ZoomLevel,
+                ApplyImageZoomAtAnchor,
+                () => (ImageZoomMin, ImageZoomMax),
+                externalChangeTolerance: 0.0005);
+            _imageZoomAnimator.Mode = ViewModel.Settings.SmoothScrollMode;
+            _imageZoomAnimator.DurationMs = ViewModel.Settings.SmoothScrollDurationMs;
+
+            _zoomAnchorViewport = anchorViewport;
+            _zoomAnchorContent = anchorContent;
+
+            var notches = wheelDelta / (double)Mouse.MouseWheelDeltaForOneLine;
+            var isFine = Math.Abs(wheelDelta) < Mouse.MouseWheelDeltaForOneLine;
+            var factor = isFine ? 1 + ZoomStepPerNotch * notches : 1 + ZoomStepPerNotch * Math.Sign(wheelDelta);
+            var baseZoom = _imageZoomAnimator.Target;
+            var target = Math.Clamp(baseZoom * factor, ImageZoomMin, ImageZoomMax);
+            if (Math.Abs(target - baseZoom) < 0.0001)
+            {
                 return;
+            }
 
-            Point mousePos = e.GetPosition(MangaScrollViewer);
+            if (isFine)
+            {
+                _imageZoomAnimator.JumpBy(target - baseZoom);
+            }
+            else
+            {
+                _imageZoomAnimator.AnimateTo(target);
+            }
+        }
 
-            double mouseContentX = MangaScrollViewer.HorizontalOffset + mousePos.X;
-            double mouseContentY = MangaScrollViewer.VerticalOffset + mousePos.Y;
-
-            double currentZoom = ViewModel.MangaZoomLevel;
-            double delta = e.Delta > 0 ? ZOOM_FACTOR : -ZOOM_FACTOR;
-            double newZoom = currentZoom * (1 + delta);
-            newZoom = Math.Max(MIN_ZOOM, Math.Min(MAX_ZOOM, newZoom));
-
-            if (Math.Abs(newZoom - currentZoom) < 0.001)
-                return;
-
-            double zoomRatio = newZoom / currentZoom;
-
+        private void ApplyImageZoomAtAnchor(double zoom)
+        {
             _isManualZooming = true;
             try
             {
-                ViewModel.MangaZoomLevel = newZoom;
+                ViewModel.FitToWindow = false;
+                ViewModel.ZoomLevel = zoom;
 
-                MangaScrollViewer.UpdateLayout();
+                ImageScrollViewer.UpdateLayout();
 
-                double newOffsetX = mouseContentX * zoomRatio - mousePos.X;
-                double newOffsetY = mouseContentY * zoomRatio - mousePos.Y;
-
-                newOffsetX = Math.Max(0, Math.Min(newOffsetX, MangaScrollViewer.ScrollableWidth));
-                newOffsetY = Math.Max(0, Math.Min(newOffsetY, MangaScrollViewer.ScrollableHeight));
-
-                MangaScrollViewer.ScrollToHorizontalOffset(newOffsetX);
-                MangaScrollViewer.ScrollToVerticalOffset(newOffsetY);
+                var offsetX = _zoomAnchorContent.X * zoom - _zoomAnchorViewport.X;
+                var offsetY = _zoomAnchorContent.Y * zoom - _zoomAnchorViewport.Y;
+                ImageScrollViewer.ScrollToHorizontalOffset(Math.Clamp(offsetX, 0, Math.Max(0, ImageScrollViewer.ScrollableWidth)));
+                ImageScrollViewer.ScrollToVerticalOffset(Math.Clamp(offsetY, 0, Math.Max(0, ImageScrollViewer.ScrollableHeight)));
+                SchedulePdfRenderTargetUpdate();
             }
             finally
             {
@@ -2759,45 +3033,94 @@ namespace ImageViewer.Views
             }
         }
 
-        #endregion
-
-        #region  ViewModel 属性变化处理
-        /// <summary>
-        /// </summary>
         private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             switch (e.PropertyName)
             {
+                case nameof(MainViewModel.DisplayImage):
+                case nameof(MainViewModel.SecondDisplayImage):
+                case nameof(MainViewModel.ZoomLevel):
+                case nameof(MainViewModel.CurrentViewMode):
+                    UpdateSharpenEffect();
+                    break;
+                case nameof(MainViewModel.CurrentImage):
+                    UpdateWindowTitle();
+                    break;
+            }
+
+            if (StartupTrace.IsActive)
+            {
+                switch (e.PropertyName)
+                {
+                    case nameof(MainViewModel.DisplayImage) when ViewModel.DisplayImage is { } shown:
+                        StartupTrace.Log($"DisplayImage 設定：{shown.PixelWidth}x{shown.PixelHeight}px，DIP {GetImageDipWidth(shown):F0}x{GetImageDipHeight(shown):F0}");
+                        break;
+                    case nameof(MainViewModel.ZoomLevel):
+                        StartupTrace.Log($"ZoomLevel = {ViewModel.ZoomLevel:F4}（檢視區 {ImageScrollViewer.ActualWidth:F0}x{ImageScrollViewer.ActualHeight:F0}）");
+                        break;
+                    case nameof(MainViewModel.FitToWindow):
+                        StartupTrace.Log($"FitToWindow = {ViewModel.FitToWindow}");
+                        break;
+                }
+            }
+
+            switch (e.PropertyName)
+            {
                 case nameof(MainViewModel.IsFullScreen):
-                    // 处理全屏模式切换
                     HandleFullScreenChange();
                     break;
                 case nameof(MainViewModel.DisplayImage):
-                    // 图片加载完成后，触发淡入动画
+                    if (ViewModel.IsResolutionUpgradeInProgress)
+                    {
+                        break;
+                    }
                     StartImageFadeIn();
-                    RequestCenterMangaCurrentImage();
+                    ApplyPendingMangaInitialAlign();
+                    SchedulePdfRenderTargetUpdate();
+                    ApplyFitToWindowNow();
                     goto case nameof(MainViewModel.FitToWindow);
                 case nameof(MainViewModel.SecondDisplayImage):
-                    // 图片加载完成后，触发淡入动画
+                    if (ViewModel.IsResolutionUpgradeInProgress)
+                    {
+                        break;
+                    }
                     StartImageFadeIn();
+                    ApplyFitToWindowNow();
                     goto case nameof(MainViewModel.FitToWindow);
                 case nameof(MainViewModel.CurrentViewMode):
+                    SchedulePdfRenderTargetUpdate();
+                    if (ViewModel.IsMangaMode)
+                    {
+                        _mangaNeedsInitialAlign = true;
+                        UpdateMangaPageWidth();
+                        ApplyPendingMangaInitialAlign();
+                    }
+                    goto case nameof(MainViewModel.FitToWindow);
+                case nameof(MainViewModel.Images):
+                    AttachMangaItems(ViewModel.Images);
+                    break;
+                case nameof(MainViewModel.MangaZoomLevel):
+                    OnMangaZoomLevelChanged();
+                    break;
                 case nameof(MainViewModel.FitToWindow):
                 case nameof(MainViewModel.ZoomLevel):
-                    // 查看模式改变时，重新计算缩放
+                    RequestFullResolutionIfZoomedIn();
                     if (!_isManualZooming)
                     {
                         ScheduleFitToWindowUpdate();
                     }
-                    RequestCenterMangaCurrentImage();
+                    SchedulePdfRenderTargetUpdate();
                     break;
                 case nameof(MainViewModel.CurrentIndex):
-                    RequestCenterMangaCurrentImage();
+                    SchedulePdfRenderTargetUpdate();
+                    if (!ViewModel.IsMangaIndexFromScroll && ViewModel.IsMangaMode && ViewModel.CurrentIndex >= 0)
+                    {
+                        RequestAlignMangaPage(ViewModel.CurrentIndex,
+                            ViewModel.TakeMangaReadingRatio(ViewModel.CurrentIndex));
+                    }
                     break;
                 case nameof(MainViewModel.IsSlideShowActive):
-                    // 适应窗口选项改变时，重新计算缩放
                     HandleSlideShowChange();
-                    RequestCenterMangaCurrentImage();
                     break;
                 case nameof(MainViewModel.IsMangaAutoScrollActive):
                     HandleMangaAutoScrollChange();
@@ -2811,96 +3134,6 @@ namespace ImageViewer.Views
             }
         }
 
-        private void RequestCenterMangaCurrentImage()
-        {
-            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView)
-            {
-                return;
-            }
-
-            if (_mangaCenterPending)
-            {
-                return;
-            }
-
-            _mangaCenterPending = true;
-
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                _mangaCenterPending = false;
-                CenterMangaImageAtViewportCenter(ViewModel.CurrentIndex, attempt: 0);
-            }), DispatcherPriority.Loaded);
-        }
-
-        private void CenterMangaImageAtViewportCenter(int index, int attempt)
-        {
-            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView)
-            {
-                return;
-            }
-
-            if (index != ViewModel.CurrentIndex)
-            {
-                return;
-            }
-
-            if (index < 0 || index >= ViewModel.Images.Count)
-            {
-                return;
-            }
-
-            if (!MangaScrollViewer.IsLoaded || !MangaItemsControl.IsLoaded || !MangaScrollViewer.IsVisible)
-            {
-                RetryCenterMangaImage(index, attempt);
-                return;
-            }
-
-            if (MangaScrollViewer.ViewportHeight <= 0 || MangaScrollViewer.ExtentHeight <= 0)
-            {
-                RetryCenterMangaImage(index, attempt);
-                return;
-            }
-
-            MangaItemsControl.UpdateLayout();
-            var container = MangaItemsControl.ItemContainerGenerator.ContainerFromIndex(index) as FrameworkElement;
-            if (container == null || container.ActualHeight <= 0 || container.ActualWidth <= 0)
-            {
-                RetryCenterMangaImage(index, attempt);
-                return;
-            }
-
-            try
-            {
-                var centerInViewer = container.TransformToVisual(MangaScrollViewer)
-                    .Transform(new Point(container.ActualWidth / 2, container.ActualHeight / 2));
-
-                var targetOffset = MangaScrollViewer.VerticalOffset + (centerInViewer.Y - MangaScrollViewer.ViewportHeight / 2);
-                targetOffset = Math.Max(0, Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight));
-
-                MangaScrollViewer.ScrollToVerticalOffset(targetOffset);
-            }
-            catch
-            {
-                RetryCenterMangaImage(index, attempt);
-            }
-        }
-
-        private void RetryCenterMangaImage(int index, int attempt)
-        {
-            const int maxAttempts = 8;
-            if (attempt >= maxAttempts)
-            {
-                return;
-            }
-
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                CenterMangaImageAtViewportCenter(index, attempt + 1);
-            }), DispatcherPriority.Loaded);
-        }
-
-
-        // 处理全屏模式切换
         private void HandleFullScreenChange()
         {
             if (ViewModel.IsFullScreen)
@@ -2912,15 +3145,11 @@ namespace ImageViewer.Views
                 ExitFullScreen();
             }
         }
-        /// <summary>
-        /// 切换全屏模式（快捷方法）
-        /// </summary>
         private void ToggleFullScreen()
         {
             ViewModel.IsFullScreen = !ViewModel.IsFullScreen;
         }
 
-        // 适应窗口选项改变时，重新计算缩放
         private void HandleSlideShowChange()
         {
             if (ViewModel.IsSlideShowActive)
@@ -2939,8 +3168,10 @@ namespace ImageViewer.Views
         {
             if (ViewModel.IsMangaAutoScrollActive)
             {
+                StopMangaMiddleAutoScroll();
                 _lastMangaAutoScrollTickUtc = DateTime.UtcNow;
                 _mangaAutoScrollTimer.Start();
+                ShowMangaAutoScrollSpeed();
             }
             else
             {
@@ -2972,7 +3203,7 @@ namespace ImageViewer.Views
                 MangaScrollViewer.VerticalOffset >= MangaScrollViewer.ScrollableHeight - 0.5)
             {
                 MangaScrollViewer.ScrollToVerticalOffset(MangaScrollViewer.ScrollableHeight);
-                ViewModel.StopMangaAutoScroll("已到达底部，漫画自动滚动已停止");
+                ViewModel.StopMangaAutoScroll("已到達底部，漫畫自動滾動已停止");
                 return;
             }
 
@@ -2980,7 +3211,8 @@ namespace ImageViewer.Views
             var elapsedSeconds = Math.Clamp((now - _lastMangaAutoScrollTickUtc).TotalSeconds, 0, 0.1);
             _lastMangaAutoScrollTickUtc = now;
 
-            var speed = Math.Clamp(ViewModel.Settings.MangaAutoScrollSpeed, 20, 2000);
+            var speed = Math.Clamp(ViewModel.Settings.MangaAutoScrollSpeed, 20, 2000) *
+                        Math.Clamp(ViewModel.MangaZoomLevel, MangaZoomMin, MangaZoomMax);
             var targetOffset = MangaScrollViewer.VerticalOffset + speed * elapsedSeconds;
             targetOffset = Math.Min(targetOffset, MangaScrollViewer.ScrollableHeight);
 
@@ -2988,7 +3220,7 @@ namespace ImageViewer.Views
 
             if (targetOffset >= MangaScrollViewer.ScrollableHeight - 0.5)
             {
-                ViewModel.StopMangaAutoScroll("已到达底部，漫画自动滚动已停止");
+                ViewModel.StopMangaAutoScroll("已到達底部，漫畫自動滾動已停止");
             }
         }
 
@@ -2999,22 +3231,100 @@ namespace ImageViewer.Views
                 return;
             }
 
-            ViewModel.StopMangaAutoScroll("漫画自动滚动已暂停");
+            ViewModel.StopMangaAutoScroll("漫畫自動滾動已暫停");
         }
 
+        private void StartMangaMiddleAutoScroll(Point anchor)
+        {
+            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView)
+            {
+                return;
+            }
 
-        /// <summary>
-        /// 进入全屏模式
-        /// </summary>
+            PauseMangaAutoScrollForUserInteraction();
+            _mangaMiddleAutoScrollAnchor = anchor;
+            _lastMangaMiddleAutoScrollTickUtc = DateTime.UtcNow;
+            _isMangaMiddleAutoScrolling = true;
+            Mouse.OverrideCursor = System.Windows.Input.Cursors.ScrollNS;
+            _mangaMiddleAutoScrollTimer.Start();
+            ViewModel.StatusMessage = "漫畫中鍵自動滾動已開啟";
+        }
+
+        private void StopMangaMiddleAutoScroll(string? statusMessage = null)
+        {
+            if (!_isMangaMiddleAutoScrolling)
+            {
+                return;
+            }
+
+            _isMangaMiddleAutoScrolling = false;
+            _mangaMiddleAutoScrollTimer.Stop();
+            Mouse.OverrideCursor = _isCursorHidden ? System.Windows.Input.Cursors.None : null;
+            if (!string.IsNullOrWhiteSpace(statusMessage))
+            {
+                ViewModel.StatusMessage = statusMessage;
+            }
+        }
+
+        private void MangaMiddleAutoScrollTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!_isMangaMiddleAutoScrolling)
+            {
+                _mangaMiddleAutoScrollTimer.Stop();
+                return;
+            }
+
+            var mangaScrollViewer = TryGetMangaScrollViewer();
+            if (mangaScrollViewer == null ||
+                !mangaScrollViewer.IsLoaded ||
+                !mangaScrollViewer.IsVisible ||
+                !ViewModel.IsMangaMode ||
+                ViewModel.ShowWaterfallView)
+            {
+                StopMangaMiddleAutoScroll();
+                return;
+            }
+
+            if (mangaScrollViewer.ScrollableHeight <= 0)
+            {
+                StopMangaMiddleAutoScroll();
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            var elapsedSeconds = Math.Clamp((now - _lastMangaMiddleAutoScrollTickUtc).TotalSeconds, 0, 0.1);
+            _lastMangaMiddleAutoScrollTickUtc = now;
+
+            var current = Mouse.GetPosition(mangaScrollViewer);
+            var delta = current.Y - _mangaMiddleAutoScrollAnchor.Y;
+            var distance = Math.Abs(delta);
+            if (distance <= MangaMiddleAutoScrollDeadZone)
+            {
+                return;
+            }
+
+            var speed = Math.Sign(delta) * Math.Min(
+                MangaMiddleAutoScrollMaxSpeed,
+                (distance - MangaMiddleAutoScrollDeadZone) * MangaMiddleAutoScrollSpeedFactor);
+            var targetOffset = mangaScrollViewer.VerticalOffset + speed * elapsedSeconds;
+            targetOffset = Math.Max(0, Math.Min(targetOffset, mangaScrollViewer.ScrollableHeight));
+
+            if (Math.Abs(targetOffset - mangaScrollViewer.VerticalOffset) < 0.01)
+            {
+                StopMangaMiddleAutoScroll();
+                return;
+            }
+
+            mangaScrollViewer.ScrollToVerticalOffset(targetOffset);
+        }
+
         private void EnterFullScreen()
         {
-            // 1. 保存当前窗口的所有状态
             _previousWindowState = WindowState;
             _previousWindowStyle = WindowStyle;
             _previousResizeMode = ResizeMode;
             _previousTopmost = Topmost;
 
-            // 2. 保存窗口位置和大小
             if (WindowState == WindowState.Normal)
             {
                 _previousLeft = Left;
@@ -3035,22 +3345,18 @@ namespace ImageViewer.Views
             ViewModel.Settings.ShowStatusBar = false;
             ViewModel.Settings.ShowSidebar = false;
 
-            // 4. 获取当前窗口所在的屏幕
             var currentScreen = GetCurrentScreen();
 
-            // 5. 设置真正的全屏（覆盖任务栏）
             WindowState = WindowState.Normal;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            Topmost = true; // 置顶确保覆盖任务栏
+            Topmost = true;
 
-            // 6. 使用屏幕的完整区域
             Left = currentScreen.Bounds.Left;
             Top = currentScreen.Bounds.Top;
             Width = currentScreen.Bounds.Width;
             Height = currentScreen.Bounds.Height;
 
-            // 重置全屏缩略图栏状态
             _isFullScreenBarVisible = false;
             _fullScreenBarHideTimer.Stop();
             FullScreenBottomBar.Opacity = 0;
@@ -3060,103 +3366,68 @@ namespace ImageViewer.Views
 
         }
 
-
-        /// <summary>
-        /// 退出全屏模式
-        /// </summary>
         private void ExitFullScreen()
         {
-            // 1. 恢复窗口属性
             WindowStyle = _previousWindowStyle;
             ResizeMode = _previousResizeMode;
             Topmost = _previousTopmost;
 
-            // 2. 恢复窗口位置和大小
             Left = _previousLeft;
             Top = _previousTop;
             Width = _previousWidth;
             Height = _previousHeight;
 
-            // 3. 恢复窗口状态
             WindowState = _previousWindowState;
 
             ViewModel.Settings.ShowStatusBar = _previousShowStatusBar;
             ViewModel.Settings.ShowSidebar = _previousShowSidebar;
 
-            // 隐藏全屏缩略图栏
             _fullScreenBarHideTimer.Stop();
             HideFullScreenBars();
         }
-        /// <summary>
-        /// 获取窗口当前所在的屏幕
-        /// </summary>
         private Screen GetCurrentScreen()
         {
-            // 获取窗口中心点的屏幕坐标
             var centerX = Left + Width / 2;
             var centerY = Top + Height / 2;
             var centerPoint = new System.Drawing.Point((int)centerX, (int)centerY);
 
-            // 找到包含此点的屏幕
             return Screen.FromPoint(centerPoint);
         }
-        #endregion
 
-        #region  图片交互处理
-        /// <summary>
-        /// 图片容器鼠标左键按下事件 - 开始拖拽或双击全屏
-        /// </summary>
         private void ImageContainer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ClickCount == 2)
             {
-                // 双击图片 - 切换全屏
                 ToggleFullScreen();
                 return;
             }
-            // 开始拖拽图片
             _isDragging = true;
             _lastMousePosition = e.GetPosition(ImageScrollViewer);
             ImageContainer.CaptureMouse();
         }
-        /// <summary>
-        /// 图片容器鼠标左键释放事件 - 结束拖拽
-        /// </summary>
         private void ImageContainer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             _isDragging = false;
             ImageContainer.ReleaseMouseCapture();
         }
-        /// <summary>
-        /// 图片容器鼠标移动事件 - 处理图片拖拽
-        /// </summary>
         private void ImageContainer_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
         {
-            // 只有在拖拽状态下才处理移动
             if (_isDragging && e.LeftButton == MouseButtonState.Pressed)
             {
                 var currentPosition = e.GetPosition(ImageScrollViewer);
                 var delta = currentPosition - _lastMousePosition;
                 ImageScrollViewer.ScrollToHorizontalOffset(ImageScrollViewer.HorizontalOffset - delta.X);
                 ImageScrollViewer.ScrollToVerticalOffset(ImageScrollViewer.VerticalOffset - delta.Y);
-                // 更新上次鼠标位置
                 _lastMousePosition = currentPosition;
             }
         }
-        /// <summary>
-        /// 上一张区域点击事件 - 点击图片左侧区域切换到上一张
-        /// </summary>
         private void PreviousZone_Click(object sender, MouseButtonEventArgs e)
         {
-            // 只有在非拖拽状态下才切换图片
             if (!_isDragging)
             {
                 ViewModel.GoPreviousCommand.Execute(null);
             }
         }
-        /// <summary>
-        /// 下一张区域点击事件 - 点击图片右侧区域切换到下一张
-        /// </summary>
         private void NextZone_Click(object sender, MouseButtonEventArgs e)
         {
             if (!_isDragging)
@@ -3165,23 +3436,217 @@ namespace ImageViewer.Views
             }
         }
 
-        #endregion
-
-        #region  缩放和适应窗口 Zoom & Fit
-        /// <summary>
-        /// 图片滚动视图大小改变事件 - 窗口大小改变时重新计算适应窗口的缩放
-        /// </summary>
         private void ImageScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
         {
+            if (StartupTrace.IsActive)
+            {
+                StartupTrace.Log($"檢視區 SizeChanged {e.PreviousSize.Width:F0}x{e.PreviousSize.Height:F0} → {e.NewSize.Width:F0}x{e.NewSize.Height:F0}（拖曳中={_isInSizeMove}）");
+            }
+
+            if (!_isInSizeMove)
+            {
+                ApplyFitToWindowNow();
+            }
             ScheduleFitToWindowUpdate();
+            SchedulePdfRenderTargetUpdate();
         }
 
-        /// <summary>
-        /// 延迟更新适应窗口缩放 - 避免频繁计算
-        /// </summary>
+        private void ApplyFitToWindowNow()
+        {
+            if (_isManualZooming)
+            {
+                return;
+            }
+
+            UpdateFitToWindowZoom();
+        }
+
+        private void RequestFullResolutionIfZoomedIn()
+        {
+            if (ViewModel.IsMangaMode || ViewModel.FitToWindow ||
+                ImageScrollViewer.ActualWidth <= 0)
+            {
+                return;
+            }
+
+            var reduced = ImageService.IsReducedDecode(ViewModel.DisplayImage)
+                ? ViewModel.DisplayImage
+                : ImageService.IsReducedDecode(ViewModel.SecondDisplayImage)
+                    ? ViewModel.SecondDisplayImage
+                    : null;
+            if (reduced == null)
+            {
+                return;
+            }
+
+            var dipWidth = GetImageDipWidth(reduced);
+            if (dipWidth <= 0)
+            {
+                return;
+            }
+
+            var bitmapPixelsPerDip = reduced.PixelWidth / dipWidth;
+            var screenPixelsPerDip = ViewModel.ZoomLevel * VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (screenPixelsPerDip > bitmapPixelsPerDip * 1.05)
+            {
+                _ = ViewModel.EnsureFullResolutionAsync();
+            }
+        }
+
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            UpdateSharpenEffect();
+            UpdateMangaPageWidth();
+        }
+
+        private Effects.SharpenEffect? _mainSharpenEffect;
+        private Effects.SharpenEffect? _secondSharpenEffect;
+
+        private void Settings_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(AppSettings.SharpenEnabled):
+                case nameof(AppSettings.SharpenStrength):
+                case nameof(AppSettings.SharpenScope):
+                    UpdateSharpenEffect();
+                    break;
+                case nameof(AppSettings.MangaGap):
+                case nameof(AppSettings.MangaPageWidthPercent):
+                    UpdateMangaPageWidth();
+                    break;
+            }
+        }
+
+        private void SharpenEffect_ShaderFailed(object? sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                UpdateSharpenEffect();
+                ViewModel.StatusMessage = "銳化已停用：顯示卡不支援銳化著色器";
+            }));
+        }
+
+        private void UpdateSharpenEffect()
+        {
+            var settings = ViewModel.Settings;
+            var enabled = settings.SharpenEnabled && Effects.SharpenEffect.IsAvailable;
+            var dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+
+            ApplySharpen(MainImage, ViewModel.DisplayImage, ref _mainSharpenEffect, enabled, dpiScale);
+            ApplySharpen(SecondImageControl, ViewModel.SecondDisplayImage, ref _secondSharpenEffect,
+                enabled && ViewModel.CurrentViewMode == ViewMode.DoublePage, dpiScale);
+        }
+
+        private void ApplySharpen(
+            System.Windows.Controls.Image target,
+            BitmapSource? bitmap,
+            ref Effects.SharpenEffect? effect,
+            bool enabled,
+            double dpiScale)
+        {
+            var settings = ViewModel.Settings;
+            var magnification = bitmap != null ? GetSharpenMagnification(bitmap, dpiScale) : 1.0;
+            var apply = enabled && bitmap != null &&
+                (settings.SharpenScope == SharpenScope.Always || magnification > 1.01);
+
+            if (!apply)
+            {
+                if (target.Effect != null)
+                {
+                    target.Effect = null;
+                }
+                return;
+            }
+
+            effect ??= Effects.SharpenEffect.TryCreate(settings.SharpenStrength);
+            if (effect == null)
+            {
+                target.Effect = null;
+                return;
+            }
+
+            effect.Strength = settings.SharpenStrength;
+            effect.Radius = bitmap!.PixelWidth > 0
+                ? GetImageDipWidth(bitmap) * ViewModel.ZoomLevel * dpiScale / bitmap.PixelWidth
+                : 1.0;
+            if (!ReferenceEquals(target.Effect, effect))
+            {
+                target.Effect = effect;
+            }
+        }
+
+        private double GetSharpenMagnification(BitmapSource bitmap, double dpiScale)
+        {
+            var (originalWidth, _) = ImageService.GetOriginalPixelSize(bitmap);
+            if (originalWidth <= 0)
+            {
+                return 1.0;
+            }
+
+            return GetImageDipWidth(bitmap) * ViewModel.ZoomLevel * dpiScale / originalWidth;
+        }
+
         private void ScheduleFitToWindowUpdate()
         {
-            Dispatcher.BeginInvoke(new Action(UpdateFitToWindowZoom), DispatcherPriority.Background);
+            if (_fitToWindowUpdatePending)
+            {
+                return;
+            }
+
+            _fitToWindowUpdatePending = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _fitToWindowUpdatePending = false;
+                UpdateFitToWindowZoom();
+            }), DispatcherPriority.Background);
+        }
+
+        private void SchedulePdfRenderTargetUpdate()
+        {
+            if (_pdfRenderTargetUpdatePending)
+            {
+                return;
+            }
+
+            _pdfRenderTargetUpdatePending = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _pdfRenderTargetUpdatePending = false;
+                UpdatePdfRenderTargetWidth();
+            }), DispatcherPriority.Background);
+        }
+
+        private void UpdatePdfRenderTargetWidth()
+        {
+            if (ViewModel.CurrentImage?.SourceKind != ImageSourceKind.PdfPage ||
+                ViewModel.IsMangaMode ||
+                ViewModel.ShowWaterfallView)
+            {
+                ViewModel.UpdatePdfRenderTargetWidth(null);
+                return;
+            }
+
+            var viewportWidth = ImageScrollViewer.ViewportWidth;
+            if (viewportWidth <= 0 || !double.IsFinite(viewportWidth))
+            {
+                viewportWidth = ImageScrollViewer.ActualWidth;
+            }
+
+            if (viewportWidth <= 0 || !double.IsFinite(viewportWidth))
+            {
+                return;
+            }
+
+            if (ViewModel.IsDoublePage)
+            {
+                viewportWidth = Math.Max(1, (viewportWidth - 8) / 2);
+            }
+
+            var zoom = Math.Max(1.0, ViewModel.ZoomLevel);
+            var targetWidth = (int)Math.Ceiling(viewportWidth * zoom);
+            ViewModel.UpdatePdfRenderTargetWidth(targetWidth);
         }
         static double GetImageDipWidth(BitmapSource source)
         {
@@ -3207,29 +3672,20 @@ namespace ImageViewer.Views
             return source.PixelHeight * 96.0 / dpiY;
         }
 
-        /// <summary>
-        /// 更新适应窗口的缩放级别
-        /// </summary>
         private void UpdateFitToWindowZoom()
         {
-            // 漫画模式不需要自动适应窗口
             if (ViewModel.IsMangaMode)
                 return;
-            // 如果未启用适应窗口或没有图片，则不处理
             if (!ViewModel.FitToWindow || ViewModel.DisplayImage == null)
                 return;
-            // 获取视口大小
-            var viewportWidth = ImageScrollViewer.ViewportWidth;
-            var viewportHeight = ImageScrollViewer.ViewportHeight;
+            var viewportWidth = ImageScrollViewer.ActualWidth - ImageScrollViewer.Padding.Left - ImageScrollViewer.Padding.Right;
+            var viewportHeight = ImageScrollViewer.ActualHeight - ImageScrollViewer.Padding.Top - ImageScrollViewer.Padding.Bottom;
 
             if (viewportWidth <= 0 || viewportHeight <= 0)
                 return;
 
-
-            // 获取图片显示大小（DIP），避免 DPI 元数据导致的缩放偏差
             double imageWidth = GetImageDipWidth(ViewModel.DisplayImage);
             double imageHeight = GetImageDipHeight(ViewModel.DisplayImage);
-            // 如果是双页模式，需要考虑第二张图片
             if (ViewModel.IsDoublePage && ViewModel.SecondDisplayImage != null)
             {
                 imageWidth += GetImageDipWidth(ViewModel.SecondDisplayImage) + 8;
@@ -3238,9 +3694,7 @@ namespace ImageViewer.Views
 
             if (imageWidth <= 0 || imageHeight <= 0)
                 return;
-            // 计算适应窗口的缩放比例（取宽度和高度缩放比例的较小值）
             var scale = Math.Min(viewportWidth / imageWidth, viewportHeight / imageHeight);
-            // 设置缩放级别
             if (double.IsFinite(scale) && scale > 0)
             {
                 if (Math.Abs(scale - ViewModel.ZoomLevel) < 0.001)
@@ -3251,18 +3705,13 @@ namespace ImageViewer.Views
                 ViewModel.ZoomLevel = scale;
             }
         }
-        /// <summary>
-        /// 开始图片淡入动画 - 使图片切换更平滑
-        /// </summary>
         private void StartImageFadeIn()
         {
-            // 如果没有图片，则不执行动画
             if (ViewModel.DisplayImage == null && ViewModel.SecondDisplayImage == null)
                 return;
 
-            const double startOpacity = 1.0;// 从完全不透明开始，避免黑色闪烁
-            const double durationMs = 140;// 动画持续时间
-            // 淡入动画辅助方法
+            const double startOpacity = 1.0;
+            const double durationMs = 140;
             void Fade(UIElement element)
             {
                 if (element == null) return;
@@ -3277,30 +3726,20 @@ namespace ImageViewer.Views
                 };
                 element.BeginAnimation(UIElement.OpacityProperty, animation);
             }
-            // 对主图片和第二张图片应用淡入效果
             Fade(MainImage);
             Fade(SecondImageControl);
         }
 
-        #endregion
-
-        #region 缩略图列表Thumbnail List
-        /// <summary>
-        /// 缩略图列表选择改变事件 - 切换到选中的图片
-        /// </summary>
         private void ThumbnailList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             var listBox = sender as System.Windows.Controls.ListBox;
             if (listBox == null) return;
 
-            // 确保选中项滚动到可见区域
             if (listBox.SelectedItem != null)
             {
                 listBox.ScrollIntoView(listBox.SelectedItem);
             }
 
-            // 这个事件主要用于确保滚动到选中项
-            // 但我们添加手动更新以确保绑定正常工作
             if (listBox.SelectedIndex >= 0 && listBox.SelectedIndex < ViewModel.Images.Count)
             {
                 if (ViewModel.CurrentIndex != listBox.SelectedIndex)
@@ -3308,58 +3747,132 @@ namespace ImageViewer.Views
                     ViewModel.CurrentIndex = listBox.SelectedIndex;
                 }
             }
+
+            _pendingThumbnailPriorityList = listBox;
+            _thumbnailPriorityTimer.Stop();
+            _thumbnailPriorityTimer.Start();
         }
-        /// <summary>
-        /// 缩略图列表滚轮事件 - 实现水平滚动（用于旧版兼容）
-        /// </summary>
+
+        private void ThumbnailList_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            var listBox = sender as System.Windows.Controls.ListBox ??
+                          FindVisualParent<System.Windows.Controls.ListBox>(e.OriginalSource as DependencyObject);
+            if (listBox == null)
+            {
+                return;
+            }
+
+            _pendingThumbnailPriorityList = listBox;
+            _thumbnailPriorityTimer.Stop();
+            _thumbnailPriorityTimer.Start();
+        }
+
+        private void PrioritizeVisibleThumbnails(System.Windows.Controls.ListBox listBox)
+        {
+            if (!listBox.IsVisible || ViewModel.Images.Count == 0)
+            {
+                return;
+            }
+
+            var visibleItems = GetVisibleThumbnailItems(listBox);
+            if (visibleItems.Count == 0 && listBox.SelectedIndex >= 0 && listBox.SelectedIndex < ViewModel.Images.Count)
+            {
+                visibleItems = new[] { ViewModel.Images[listBox.SelectedIndex] };
+            }
+
+            if (visibleItems.Count > 0)
+            {
+                ViewModel.PrioritizeThumbnailLoading(visibleItems);
+            }
+        }
+
+        private IReadOnlyList<ImageInfo> GetVisibleThumbnailItems(System.Windows.Controls.ListBox listBox)
+        {
+            var scrollViewer = FindVisualChild<ScrollViewer>(listBox);
+            if (scrollViewer == null)
+            {
+                return Array.Empty<ImageInfo>();
+            }
+
+            var viewport = new Rect(0, 0, scrollViewer.ViewportWidth, scrollViewer.ViewportHeight);
+            var visibleItems = new List<ImageInfo>();
+            foreach (var container in FindVisualChildren<System.Windows.Controls.ListBoxItem>(listBox))
+            {
+                if (container.DataContext is not ImageInfo imageInfo ||
+                    !container.IsVisible ||
+                    container.RenderSize.Width <= 0 ||
+                    container.RenderSize.Height <= 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var bounds = container.TransformToVisual(scrollViewer)
+                        .TransformBounds(new Rect(new Point(0, 0), container.RenderSize));
+                    if (bounds.IntersectsWith(viewport))
+                    {
+                        visibleItems.Add(imageInfo);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return visibleItems;
+        }
+
+        private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+        {
+            while (child != null)
+            {
+                if (child is T found)
+                {
+                    return found;
+                }
+
+                child = VisualTreeHelper.GetParent(child);
+            }
+
+            return null;
+        }
+
         private void ThumbnailList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (sender is not System.Windows.Controls.ListBox listBox)
                 return;
 
-            // 查找ListBox内的ScrollViewer
             var scrollViewer = FindVisualChild<ScrollViewer>(listBox);
             if (scrollViewer == null)
                 return;
 
-            // 水平滚动（滚轮向上滚动时向左，向下滚动时向右）
             double scrollAmount = e.Delta > 0 ? -60 : 60;
             scrollViewer.ScrollToHorizontalOffset(scrollViewer.HorizontalOffset + scrollAmount);
 
-            e.Handled = true; // 阻止事件继续冒泡
+            e.Handled = true;
         }
 
-        /// <summary>
-        /// 底边栏横向缩略图列表滚轮事件 - 实现平滑水平滚动
-        /// </summary>
         private void BottomThumbnailList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (sender is not System.Windows.Controls.ListBox listBox)
                 return;
 
-            // 查找ListBox内的ScrollViewer
             var scrollViewer = FindVisualChild<ScrollViewer>(listBox);
             if (scrollViewer == null)
                 return;
 
-            // 使用与漫画模式侧边栏类似的平滑滚动量
-            // 每个缩略图约108像素宽（100宽度+8边距），滚动约2-3个缩略图的距离
             double scrollAmount = e.Delta > 0 ? -240 : 240;
 
-            // 计算新的滚动位置
             double newOffset = scrollViewer.HorizontalOffset + scrollAmount;
 
-            // 限制在有效范围内
             newOffset = Math.Max(0, Math.Min(newOffset, scrollViewer.ScrollableWidth));
 
             scrollViewer.ScrollToHorizontalOffset(newOffset);
 
-            e.Handled = true; // 阻止事件继续冒泡，防止触发翻页
+            e.Handled = true;
         }
 
-        /// <summary>
-        /// 查找视觉树中的子元素
-        /// </summary>
         private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
@@ -3375,19 +3888,28 @@ namespace ImageViewer.Views
             return null;
         }
 
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T found)
+                {
+                    yield return found;
+                }
 
-        #endregion
+                foreach (var descendant in FindVisualChildren<T>(child))
+                {
+                    yield return descendant;
+                }
+            }
+        }
 
-        #region 瀑布流视图 Waterfall View
-        /// <summary>
-        /// 瀑布流项点击事件 - 选择图片并切换到单图模式
-        /// </summary>
         private void WaterfallItem_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is not FrameworkElement element || element.Tag is not ImageInfo imageInfo)
                 return;
 
-            // 找到图片在集合中的索引
             var index = ViewModel.Images.IndexOf(imageInfo);
             if (index < 0)
                 return;
@@ -3409,18 +3931,12 @@ namespace ImageViewer.Views
                 return;
             }
 
-            // 漫画模式普通点击：只切换当前图片，不离开漫画模式，也不产生选中描边
             if (ViewModel.IsMangaMode && !ViewModel.ShowWaterfallView)
             {
                 PauseMangaAutoScrollForUserInteraction();
-                if (ViewModel.CurrentIndex != index)
-                {
-                    ViewModel.CurrentIndex = index;
-                }
                 return;
             }
 
-            // 瀑布流普通点击：清除所有复选并跳转到单图模式
             foreach (var img in ViewModel.Images)
             {
                 if (img.IsSelected)
@@ -3431,15 +3947,50 @@ namespace ImageViewer.Views
 
             ViewModel.SelectFromWaterfallCommand.Execute(index);
         }
-        #endregion
 
-        #region 漫画模式Manga Mode
-        /// <summary>
-        /// 漫画滚动视图鼠标左键按下事件（冒泡阶段）
-        /// </summary>
+        private void WaterfallViewControl_ThumbnailsNeeded(object? sender, IReadOnlyList<Controls.Waterfall.WaterfallThumbnailRequest> requests)
+        {
+            ViewModel.RequestWaterfallThumbnails(requests);
+        }
+
+        private void MangaScrollViewer_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView)
+            {
+                return;
+            }
+
+            if (e.ChangedButton != MouseButton.Middle)
+            {
+                StopMangaMiddleAutoScroll();
+                return;
+            }
+
+            if (IsScrollBarSource(e.OriginalSource as DependencyObject))
+            {
+                return;
+            }
+
+            if (_isMangaMiddleAutoScrolling)
+            {
+                StopMangaMiddleAutoScroll("漫畫中鍵自動滾動已停止");
+            }
+            else
+            {
+                var mangaScrollViewer = TryGetMangaScrollViewer();
+                if (mangaScrollViewer == null)
+                {
+                    return;
+                }
+
+                StartMangaMiddleAutoScroll(e.GetPosition(mangaScrollViewer));
+            }
+
+            e.Handled = true;
+        }
+
         private void MangaScrollViewer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            // 冒泡阶段的双击处理
             if (e.ClickCount == 2)
             {
                 PauseMangaAutoScrollForUserInteraction();
@@ -3447,12 +3998,8 @@ namespace ImageViewer.Views
                 e.Handled = true;
             }
         }
-        /// <summary>
-        /// 漫画滚动视图鼠标左键按下预览事件（隧道阶段）
-        /// </summary>
         private void MangaScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            // 隧道阶段也处理双击，确保漫画模式下双击能够进入/退出全屏
             if (e.ClickCount == 2)
             {
                 PauseMangaAutoScrollForUserInteraction();
@@ -3475,9 +4022,6 @@ namespace ImageViewer.Views
             _mangaDragStartPoint = e.GetPosition(MangaScrollViewer);
             _mangaDragStartOffset = MangaScrollViewer.VerticalOffset;
         }
-        /// <summary>
-        /// 漫画滚动视图鼠标移动预览事件 - 处理拖拽滚动
-        /// </summary>
         private void MangaScrollViewer_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
         {
             if (!_isMangaDragPending)
@@ -3507,9 +4051,6 @@ namespace ImageViewer.Views
 
             e.Handled = true;
         }
-        /// <summary>
-        /// 漫画滚动视图鼠标左键抬起预览事件 - 结束拖拽
-        /// </summary>
         private void MangaScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!_isMangaDragPending)
@@ -3517,107 +4058,10 @@ namespace ImageViewer.Views
 
             if (_isMangaDragging)
             {
-                // 阻止 MouseLeftButtonUp 冒泡，避免误触点选
                 e.Handled = true;
             }
 
             ResetMangaDragState();
-        }
-        /// <summary>
-        /// 漫画滚动视图滚动改变事件 - 更新当前滚动位置
-        /// </summary>
-        private void MangaScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
-        {
-            // 只在漫画模式下处理
-            if (!ViewModel.IsMangaMode || ViewModel.Images.Count == 0)
-                return;
-
-            // 查找在视口中最可见的图片
-            var scrollViewer = sender as ScrollViewer;
-            if (scrollViewer == null) return;
-            // 计算视口范围
-            var viewportTop = scrollViewer.VerticalOffset;
-
-            ViewModel.ScrollOffset = viewportTop;
-            ScheduleMangaViewportImageRequest(scrollViewer);
-        }
-
-        private void ScheduleMangaViewportImageRequest(ScrollViewer scrollViewer)
-        {
-            if (_mangaViewportLoadPending)
-            {
-                return;
-            }
-
-            _mangaViewportLoadPending = true;
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                _mangaViewportLoadPending = false;
-                RequestMangaViewportImagesForScroll(scrollViewer);
-            }), DispatcherPriority.Background);
-        }
-
-        private void RequestMangaViewportImagesForScroll(ScrollViewer scrollViewer)
-        {
-            if (!ViewModel.IsMangaMode || ViewModel.ShowWaterfallView || ViewModel.Images.Count == 0)
-            {
-                return;
-            }
-
-            var centerIndex = FindMangaViewportCenterIndex(scrollViewer);
-            if (centerIndex < 0)
-            {
-                centerIndex = Math.Clamp(ViewModel.CurrentIndex, 0, ViewModel.Images.Count - 1);
-            }
-
-            if (centerIndex < 0 || Math.Abs(centerIndex - _lastMangaViewportLoadIndex) < MangaViewportLoadIndexThreshold)
-            {
-                return;
-            }
-
-            _lastMangaViewportLoadIndex = centerIndex;
-            ViewModel.RequestMangaViewportImages(centerIndex);
-        }
-
-        private int FindMangaViewportCenterIndex(ScrollViewer scrollViewer)
-        {
-            if (MangaItemsControl == null || ViewModel.Images.Count == 0)
-            {
-                return -1;
-            }
-
-            var viewportCenter = scrollViewer.ViewportHeight / 2;
-            var bestIndex = -1;
-            var bestDistance = double.MaxValue;
-
-            MangaItemsControl.UpdateLayout();
-
-            for (var i = 0; i < ViewModel.Images.Count; i++)
-            {
-                if (MangaItemsControl.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container ||
-                    container.ActualHeight <= 0)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var centerInViewer = container.TransformToVisual(scrollViewer)
-                        .Transform(new Point(container.ActualWidth / 2, container.ActualHeight / 2));
-                    var distance = Math.Abs(centerInViewer.Y - viewportCenter);
-
-                    if (distance < bestDistance)
-                    {
-                        bestDistance = distance;
-                        bestIndex = i;
-                    }
-                }
-                catch
-                {
-                }
-            }
-
-            return bestIndex;
         }
 
         private void ResetMangaDragState()
@@ -3638,9 +4082,6 @@ namespace ImageViewer.Views
             }
             return false;
         }
-
-        #endregion
-
 
     }
 }

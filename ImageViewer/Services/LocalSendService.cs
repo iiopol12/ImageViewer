@@ -21,9 +21,6 @@ namespace ImageViewer.Services
             _settings = settings;
         }
 
-        /// <summary>
-        /// 通过 LocalSend 发送文件列表（支持多文件）。
-        /// </summary>
         public async Task<ShareResult> SendAsync(IEnumerable<string> filePaths, CancellationToken cancellationToken = default)
         {
             var fileList = filePaths
@@ -36,24 +33,19 @@ namespace ImageViewer.Services
 
             if (existingFiles.Count == 0)
             {
-                return new ShareResult(false, "没有可发送的文件", 0, skippedMissing);
+                return new ShareResult(false, "沒有可傳送的檔案", 0, skippedMissing);
             }
 
-          
             var preferredPath = _settings?.LocalSendPath;
 
-            // GUI
             var guiPath = ResolveGuiPath(preferredPath);
             if (!string.IsNullOrWhiteSpace(guiPath) && TrySendViaGui(guiPath, existingFiles))
             {
                 return new ShareResult(true, null, existingFiles.Count, skippedMissing);
             }
 
-            return new ShareResult(false, "未找到 LocalSend GUI/协议，可在设置中指定路径或安装 LocalSend。", 0, skippedMissing);
+            return new ShareResult(false, "未找到 LocalSend GUI/協議，可在設定中指定路徑或安裝 LocalSend。", 0, skippedMissing);
         }
-
-
-
 
         private string? ResolveGuiPath(string? preferredPath)
         {
@@ -91,28 +83,20 @@ namespace ImageViewer.Services
                 yield return path;
             }
 
-    
         }
-
-
 
         private bool TrySendViaGui(string guiPath, IEnumerable<string> files)
         {
             try
             {
-                // GUI版本直接传递文件路径，无需 "file://" 前缀
-                // 使用 ArgumentList 可以安全处理路径中的空格和特殊字符
                 var startInfo = new ProcessStartInfo(guiPath)
                 {
                     UseShellExecute = true
                 };
 
-                // 先加隐藏启动参数
-                //startInfo.ArgumentList.Add("--hidden");
-
                 foreach (var file in files)
                 {
-                    startInfo.ArgumentList.Add(file); // 直接添加路径，如: "C:\Users\test.png"
+                    startInfo.ArgumentList.Add(file);
                 }
 
                 Process.Start(startInfo);
@@ -124,6 +108,5 @@ namespace ImageViewer.Services
             }
         }
 
-       
     }
 }

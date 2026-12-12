@@ -22,9 +22,6 @@ namespace ImageViewer.Models
 
     public enum ArchiveLoadStrategy
     {
-        /// <summary>
-        /// 直接从压缩包条目读取并解码。
-        /// </summary>
         Stream = 0,
 
         TempExtractLru = 1
@@ -46,6 +43,31 @@ namespace ImageViewer.Models
         Navigate
     }
 
+    public enum SmoothScrollMode
+    {
+        Linear,
+        Ease
+    }
+
+    public enum SharpenScope
+    {
+        OnlyWhenZoomedIn,
+        Always
+    }
+
+    public enum SidebarThumbnailMode
+    {
+        Large,
+        List
+    }
+
+    public enum WaterfallLayoutMode
+    {
+        Masonry,
+        Justified,
+        Grid
+    }
+
     public enum MapProvider
     {
         Amap,
@@ -54,19 +76,19 @@ namespace ImageViewer.Models
 
     public enum AppTheme
     {
-        Dark,           // 深色主题
-        Light,          // 浅色主题
-        SoftPink,       // 柔和粉红（浅色背景）
-        HotRed,         // 辣红色（深色背景）
-        Ocean,          // 海洋蓝（深色背景）
-        Forest          // 森林绿（深色背景）
+        Dark,
+        Light,
+        SoftPink,
+        HotRed,
+        Ocean,
+        Forest
     }
-
 
     public enum AppLanguage
     {
-        ChineseSimplified,  // 简体中文
-        English             // English
+        ChineseSimplified = 0,
+        English = 1,
+        ChineseTraditional = 2
     }
 
     public enum BookmarkType
@@ -92,6 +114,24 @@ namespace ImageViewer.Models
 
         [ObservableProperty]
         private MapProvider _mapProvider = MapProvider.Amap;
+
+        [ObservableProperty]
+        private bool _smoothScrollEnabled = true;
+
+        [ObservableProperty]
+        private SmoothScrollMode _smoothScrollMode = SmoothScrollMode.Linear;
+
+        [ObservableProperty]
+        private int _smoothScrollDurationMs = 150;
+
+        [ObservableProperty]
+        private bool _sharpenEnabled;
+
+        [ObservableProperty]
+        private double _sharpenStrength = 0.4;
+
+        [ObservableProperty]
+        private SharpenScope _sharpenScope = SharpenScope.OnlyWhenZoomedIn;
 
         [ObservableProperty]
         private int _slideshowInterval = 5;
@@ -151,7 +191,10 @@ namespace ImageViewer.Models
         private SingleDoubleBarLayout _doublePageBarLayout = SingleDoubleBarLayout.Bottom;
 
         [ObservableProperty]
-        private double _sidebarWidth = 200;
+        private double _sidebarWidth = 220;
+
+        [ObservableProperty]
+        private SidebarThumbnailMode _sidebarThumbnailMode = SidebarThumbnailMode.Large;
 
         [ObservableProperty]
         private int _preloadCount = 3;
@@ -192,7 +235,15 @@ namespace ImageViewer.Models
         [ObservableProperty]
         private int _maxFileSizeMB;
 
-        // === 瀑布流/漫画总览布局参数 ===
+        [ObservableProperty]
+        private WaterfallLayoutMode _waterfallLayout = WaterfallLayoutMode.Masonry;
+
+        [ObservableProperty]
+        private double _waterfallItemSize = 220;
+
+        [ObservableProperty]
+        private bool _waterfallShowFileName;
+
         [ObservableProperty]
         private double _MangaGap = 4;
 
@@ -202,22 +253,18 @@ namespace ImageViewer.Models
         [ObservableProperty]
         private double _mangaAutoScrollSpeed = 100;
 
-        // === 全屏模式下底边栏/侧边栏自动显示设置 ===
-        /// <summary>
-        /// 单图/双页模式全屏时，鼠标靠近底部是否自动显示底边缩略图栏
-        /// </summary>
+        [ObservableProperty]
+        private int _mangaPageWidthPercent = 100;
+
+        [ObservableProperty]
+        private double _mangaZoom = 1.0;
+
         [ObservableProperty]
         private bool _showBottomBarInFullScreen = true;
 
-        /// <summary>
-        /// 漫画模式全屏时，鼠标靠近侧边是否自动显示侧边栏
-        /// </summary>
         [ObservableProperty]
         private bool _showSidebarInMangaFullScreen = true;
 
-        /// <summary>
-        /// 底边栏高度（单图/双页模式）
-        /// </summary>
         [ObservableProperty]
         private double _bottomBarHeight = 120;
 
@@ -226,7 +273,21 @@ namespace ImageViewer.Models
 
         public List<Bookmark> Bookmarks { get; set; } = new();
         public Dictionary<string, int> ReadingPositions { get; set; } = new();
+
+        public Dictionary<string, double> MangaReadingOffsets { get; set; } = new();
         public List<string> RecentFiles { get; set; } = new();
+
+        private static Task<AppSettings>? _startupLoad;
+
+        public static void BeginStartupLoad()
+        {
+            _startupLoad ??= Task.Run(Load);
+        }
+
+        public static AppSettings LoadForStartup()
+        {
+            return (_startupLoad ??= Task.FromResult(Load())).GetAwaiter().GetResult();
+        }
 
         public static AppSettings Load()
         {
@@ -236,6 +297,18 @@ namespace ImageViewer.Models
                 {
                     var json = File.ReadAllText(SettingsPath);
                     var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                    if (!Enum.IsDefined(settings.Language))
+                    {
+                        settings.Language = AppLanguage.ChineseSimplified;
+                    }
+                    if (settings.SidebarWidth == 200)
+                    {
+                        settings.SidebarWidth = 220;
+                    }
+                    else
+                    {
+                        settings.SidebarWidth = Math.Clamp(settings.SidebarWidth, 160, 360);
+                    }
                     if (TryGetLegacySingleDoubleBarLayout(json, out var legacyLayout))
                     {
                         if (settings.SingleModeBarLayout == SingleDoubleBarLayout.Bottom &&
@@ -291,6 +364,8 @@ namespace ImageViewer.Models
             return false;
         }
 
+        private static readonly JsonSerializerOptions SaveJsonOptions = new() { WriteIndented = true };
+
         public void Save()
         {
             try
@@ -301,8 +376,7 @@ namespace ImageViewer.Models
                     Directory.CreateDirectory(directory);
                 }
 
-                var options = new JsonSerializerOptions { WriteIndented = true };
-                var json = JsonSerializer.Serialize(this, options);
+                var json = JsonSerializer.Serialize(this, SaveJsonOptions);
                 File.WriteAllText(SettingsPath, json);
             }
             catch { }
@@ -311,38 +385,18 @@ namespace ImageViewer.Models
 
     public class Bookmark
     {
-        /// <summary>
-        /// </summary>
         public string FilePath { get; set; } = string.Empty;
 
-
-        /// <summary>
-        /// 显示名称
-        /// </summary>
         public string Name { get; set; } = string.Empty;
 
-
-        /// <summary>
-        /// 添加时间
-        /// </summary>
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 
-        /// <summary>
-        /// 书签类型
-        /// </summary>
         public BookmarkType Type { get; set; } = BookmarkType.Image;
 
-        /// <summary>
-        /// 收藏文件夹是否展开
-        /// </summary>
         public bool IsExpanded { get; set; } = true;
 
-        /// <summary>
-        /// 自定义排序键（可用于名称/自定义排序）
-        /// </summary>
         public string SortKey { get; set; } = string.Empty;
 
- 
         [JsonIgnore]
         public string Path
         {
@@ -350,7 +404,6 @@ namespace ImageViewer.Models
             set => FilePath = value;
         }
 
-    
         [JsonIgnore]
         public string DisplayName
         {
@@ -358,7 +411,6 @@ namespace ImageViewer.Models
             set => Name = value;
         }
 
- 
         [JsonIgnore]
         public DateTime AddedAt
         {
@@ -366,9 +418,7 @@ namespace ImageViewer.Models
             set => CreatedAt = value;
         }
 
- 
         public int PageIndex { get; set; } = -1;
-
 
     }
 }

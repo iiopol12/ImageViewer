@@ -168,7 +168,6 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 标题栏 -->
         <Grid Grid.Row="0" Background="{DynamicResource BackgroundMediumBrush}" 
               MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
             <Grid.ColumnDefinitions>
@@ -178,7 +177,6 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="12,0">
-                <!-- 打印图标 -->
                 <Path Data="M6 9V2h12v7 M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2 M6 14h12v8H6z"
                       Stroke="{DynamicResource ForegroundBrush}"
                       StrokeThickness="1.5"
@@ -230,14 +228,12 @@
             </Button>
         </Grid>
 
-        <!-- 主内容区域 -->
         <Grid Grid.Row="1" Margin="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="280"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 预览区域 -->
             <Border Grid.Column="0" 
                     Background="{DynamicResource BackgroundDarkBrush}" 
                     CornerRadius="8"
@@ -255,7 +251,6 @@
                                FontWeight="SemiBold"
                                Margin="16,12"/>
 
-                    <!-- 纸张预览容器 -->
                     <Border Grid.Row="1" 
                             Margin="16,0,16,16"
                             Background="{DynamicResource BackgroundLightBrush}"
@@ -283,14 +278,12 @@
                 </Grid>
             </Border>
 
-            <!-- 设置面板 -->
             <Border Grid.Column="1" 
                     Background="{DynamicResource CardBackgroundBrush}" 
                     CornerRadius="8"
                     Padding="16">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <!-- 打印机选择 -->
                         <TextBlock Text="{DynamicResource PrintWindow_Printer}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -306,7 +299,6 @@
                                   Margin="0,0,0,16">
                         </ComboBox>
 
-                        <!-- 纸张大小 -->
                         <TextBlock Text="{DynamicResource PrintWindow_PaperSize}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -328,7 +320,6 @@
                             <ComboBoxItem Content="{DynamicResource PrintWindow_PaperPhoto5x7}" Tag="5x7"/>
                         </ComboBox>
 
-                        <!-- 方向 -->
                         <TextBlock Text="{DynamicResource PrintWindow_Orientation}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -349,7 +340,6 @@
                                          VerticalContentAlignment="Center"/>
                         </StackPanel>
 
-                        <!-- 缩放选项 -->
                         <TextBlock Text="{DynamicResource PrintWindow_ScaleMode}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -369,7 +359,6 @@
                             <ComboBoxItem Content="{DynamicResource PrintWindow_ScaleModeStretch}" Tag="Stretch"/>
                         </ComboBox>
 
-                        <!-- 份数 -->
                         <TextBlock Text="{DynamicResource PrintWindow_Copies}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -411,7 +400,6 @@
                                     FontWeight="Bold"/>
                         </Grid>
 
-                        <!-- 边距设置 -->
                         <TextBlock Text="{DynamicResource PrintWindow_Margins}" 
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    FontSize="13"
@@ -469,7 +457,6 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- 居中选项 -->
                         <CheckBox x:Name="CenterImageCheckBox"
                                   Content="{DynamicResource PrintWindow_CenterImage}"
                                   IsChecked="True"
@@ -478,7 +465,6 @@
                                   Foreground="{DynamicResource ForegroundBrush}"
                                   Margin="0,0,0,8"/>
 
-                        <!-- 图片信息 -->
                         <Border Background="{DynamicResource BackgroundDarkBrush}" 
                                 CornerRadius="4" 
                                 Padding="12"
@@ -499,7 +485,6 @@
             </Border>
         </Grid>
 
-        <!-- 底部按钮区域 -->
         <Border Grid.Row="2" 
                 Background="{DynamicResource BackgroundDarkBrush}"
                 Padding="16,12">
