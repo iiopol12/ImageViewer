@@ -1174,6 +1174,29 @@
                                             <TextBlock Style="{StaticResource RowDescStyle}" Text="{DynamicResource Settings_AboutWebsiteDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
+                                    <Border Style="{StaticResource RowDividerStyle}"/>
+                                    <DockPanel Style="{StaticResource RowStyle}">
+                                        <Button x:Name="CheckForUpdatesButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButtonStyle}" Height="32" VerticalAlignment="Center"
+                                                Content="{DynamicResource Button_CheckForUpdates}" Click="CheckForUpdatesButton_Click"/>
+                                        <StackPanel Style="{StaticResource RowTextPanelStyle}">
+                                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="{DynamicResource Settings_CheckForUpdates}"/>
+                                            <TextBlock x:Name="UpdateStatusText" Style="{StaticResource RowDescStyle}" Text="{DynamicResource Settings_UpdateNotChecked}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border x:Name="UpdateResultCard" Style="{StaticResource CardStyle}" Margin="16,0,16,12" Visibility="Collapsed">
+                                        <StackPanel Margin="14,12">
+                                            <TextBlock x:Name="UpdateVersionText" Style="{StaticResource RowTitleStyle}" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="UpdateNotesText" Style="{StaticResource RowDescStyle}" Margin="0,6,0,0" MaxHeight="120"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Button x:Name="DownloadX64Button" Content="{DynamicResource Button_DownloadX64}" Style="{StaticResource SecondaryButtonStyle}" Height="30"
+                                                        Margin="0,0,8,0" Click="DownloadX64Button_Click" Visibility="Collapsed"/>
+                                                <Button x:Name="DownloadX86Button" Content="{DynamicResource Button_DownloadX86}" Style="{StaticResource SecondaryButtonStyle}" Height="30"
+                                                        Margin="0,0,8,0" Click="DownloadX86Button_Click" Visibility="Collapsed"/>
+                                                <Button x:Name="OpenReleaseButton" Content="{DynamicResource Button_OpenRelease}" Style="{StaticResource SecondaryButtonStyle}" Height="30"
+                                                        Click="OpenReleaseButton_Click"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

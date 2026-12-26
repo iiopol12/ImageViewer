@@ -56,6 +56,15 @@
     <s:String x:Key="Settings_AboutVersion">Current version</s:String>
     <s:String x:Key="Settings_AboutWebsite">Community &amp; updates</s:String>
     <s:String x:Key="Settings_AboutWebsiteDesc">Visit web for releases and issue reporting</s:String>
+    <s:String x:Key="Settings_CheckForUpdates">Check GitHub updates</s:String>
+    <s:String x:Key="Settings_UpdateNotChecked">Updates have not been checked</s:String>
+    <s:String x:Key="Settings_CheckingForUpdates">Checking GitHub Release...</s:String>
+    <s:String x:Key="Settings_UpdateUnavailable">GitHub Release is currently unavailable</s:String>
+    <s:String x:Key="Settings_AlreadyUpToDate">You are using the latest version</s:String>
+    <s:String x:Key="Settings_UpdateAvailable">A new version is available. Choose a download</s:String>
+    <s:String x:Key="Settings_UpdateFailed">Update check failed. Check your network connection</s:String>
+    <s:String x:Key="Settings_NewVersionAvailable">Latest version v{0}</s:String>
+    <s:String x:Key="Settings_NoReleaseNotes">This Release has no release notes</s:String>
     <s:String x:Key="Favorites_PageHint">Press Ctrl+Tab in the main window to switch between favorite folders</s:String>
     <s:String x:Key="Favorites_SelectMultiple">Select multiple</s:String>
     <s:String x:Key="Favorites_ImageCountSuffix" xml:space="preserve"> images</s:String>
@@ -158,6 +167,11 @@
     <s:String x:Key="Settings_CurrentVersion">Current Version:</s:String>
     <s:String x:Key="Settings_Website">Website:</s:String>
     <s:String x:Key="Button_OpenWebsite">Open Website</s:String>
+    <s:String x:Key="Button_CheckForUpdates">Check for updates</s:String>
+    <s:String x:Key="Button_CheckingForUpdates">Checking...</s:String>
+    <s:String x:Key="Button_DownloadX64">Download x64</s:String>
+    <s:String x:Key="Button_DownloadX86">Download x86</s:String>
+    <s:String x:Key="Button_OpenRelease">Open Release</s:String>
 
 <s:String x:Key="Button_Cancel">Cancel</s:String>
     <s:String x:Key="Button_Save">Save</s:String>

@@ -56,6 +56,15 @@
     <s:String x:Key="Settings_AboutVersion">目前版本</s:String>
     <s:String x:Key="Settings_AboutWebsite">交流与更新</s:String>
     <s:String x:Key="Settings_AboutWebsiteDesc">前往网址 查看版本更新与交流反映问题</s:String>
+    <s:String x:Key="Settings_CheckForUpdates">检查 GitHub 更新</s:String>
+    <s:String x:Key="Settings_UpdateNotChecked">尚未检查更新</s:String>
+    <s:String x:Key="Settings_CheckingForUpdates">正在检查 GitHub Release...</s:String>
+    <s:String x:Key="Settings_UpdateUnavailable">目前无法取得 GitHub Release</s:String>
+    <s:String x:Key="Settings_AlreadyUpToDate">目前已是最新版本</s:String>
+    <s:String x:Key="Settings_UpdateAvailable">发现新版本，请选择下载文件</s:String>
+    <s:String x:Key="Settings_UpdateFailed">检查更新失败，请确认网络连接</s:String>
+    <s:String x:Key="Settings_NewVersionAvailable">最新版本 v{0}</s:String>
+    <s:String x:Key="Settings_NoReleaseNotes">此 Release 没有提供更新说明</s:String>
     <s:String x:Key="Favorites_PageHint">主画面按 Ctrl+Tab 在收藏文件夹之间切换</s:String>
     <s:String x:Key="Favorites_SelectMultiple">选取多个</s:String>
     <s:String x:Key="Favorites_ImageCountSuffix" xml:space="preserve"> 张</s:String>
@@ -158,6 +167,11 @@
     <s:String x:Key="Settings_CurrentVersion">目前版本：</s:String>
     <s:String x:Key="Settings_Website">交流地址：</s:String>
     <s:String x:Key="Button_OpenWebsite">打开网址</s:String>
+    <s:String x:Key="Button_CheckForUpdates">检查更新</s:String>
+    <s:String x:Key="Button_CheckingForUpdates">检查中...</s:String>
+    <s:String x:Key="Button_DownloadX64">下载 x64</s:String>
+    <s:String x:Key="Button_DownloadX86">下载 x86</s:String>
+    <s:String x:Key="Button_OpenRelease">打开 Release</s:String>
 
 <s:String x:Key="Button_Cancel">取消</s:String>
     <s:String x:Key="Button_Save">储存</s:String>

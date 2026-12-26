@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,36 +27,14 @@ namespace ImageViewer.Views
     {
         private readonly AppSettings _settings;
         private readonly ImageService _imageService = new();
+        private readonly UpdateService _updateService = new();
         private CancellationTokenSource? _favoritesCts;
+        private CancellationTokenSource? _updateCts;
+        private UpdateInfo? _latestUpdate;
 
         public string WebsiteUrl = "https://github.com/iiopol12/ImageViewer";
 
-        public string AppVersion { get; } = GetAppVersion();
-
-        private static string GetAppVersion()
-        {
-            try
-            {
-                var assembly = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
-
-                var informationalVersion = assembly
-                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-                    ?.InformationalVersion;
-
-                if (!string.IsNullOrWhiteSpace(informationalVersion))
-                {
-                    var plusIndex = informationalVersion.IndexOf('+');
-                    return plusIndex >= 0 ? informationalVersion.Substring(0, plusIndex) : informationalVersion;
-                }
-
-                var version = assembly.GetName().Version;
-                return version?.ToString(3) ?? "unknown";
-            }
-            catch
-            {
-                return "unknown";
-            }
-        }
+        public string AppVersion { get; } = UpdateService.GetCurrentVersion().ToString(3);
 
         public ObservableCollection<AssociationOption> AssociationOptions { get; } = new();
         public ObservableCollection<AssociationOption> AssociationNormalOptions { get; } = new();
@@ -1114,6 +1091,8 @@ namespace ImageViewer.Views
 
             _favoritesCts?.Cancel();
             _favoritesCts?.Dispose();
+            _updateCts?.Cancel();
+            _updateCts?.Dispose();
             _imageService.Dispose();
         }
 
@@ -1909,6 +1888,111 @@ namespace ImageViewer.Views
                     System.Windows.MessageBoxImage.Error);
             }
         }
+
+        private async void CheckForUpdatesButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (CheckForUpdatesButton == null)
+            {
+                return;
+            }
+
+            _updateCts?.Cancel();
+            _updateCts?.Dispose();
+            _updateCts = new CancellationTokenSource();
+            var token = _updateCts.Token;
+
+            CheckForUpdatesButton.IsEnabled = false;
+            CheckForUpdatesButton.SetResourceReference(ContentControl.ContentProperty, "Button_CheckingForUpdates");
+            UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_CheckingForUpdates");
+            UpdateResultCard.Visibility = Visibility.Collapsed;
+
+            try
+            {
+                var latestUpdate = await _updateService.GetLatestReleaseAsync(token);
+                if (latestUpdate == null)
+                {
+                    UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_UpdateUnavailable");
+                    return;
+                }
+
+                _latestUpdate = latestUpdate;
+                var currentVersion = UpdateService.GetCurrentVersion();
+                if (!UpdateService.IsNewer(latestUpdate, currentVersion))
+                {
+                    UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_AlreadyUpToDate");
+                    return;
+                }
+
+                UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_UpdateAvailable");
+                UpdateVersionText.Text = string.Format(
+                    LanguageManager.GetString("Settings_NewVersionAvailable"),
+                    latestUpdate.Version.ToString(3));
+                UpdateNotesText.Text = string.IsNullOrWhiteSpace(latestUpdate.ReleaseNotes)
+                    ? LanguageManager.GetString("Settings_NoReleaseNotes")
+                    : latestUpdate.ReleaseNotes.Trim();
+                DownloadX64Button.Visibility = latestUpdate.X64Asset == null
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                DownloadX86Button.Visibility = latestUpdate.X86Asset == null
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                UpdateResultCard.Visibility = Visibility.Visible;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_UpdateUnavailable");
+            }
+            catch
+            {
+                UpdateStatusText.SetResourceReference(TextBlock.TextProperty, "Settings_UpdateFailed");
+            }
+            finally
+            {
+                CheckForUpdatesButton.IsEnabled = true;
+                CheckForUpdatesButton.SetResourceReference(ContentControl.ContentProperty, "Button_CheckForUpdates");
+            }
+        }
+
+        private void DownloadX64Button_Click(object sender, RoutedEventArgs e)
+        {
+            OpenUpdateUrl(_latestUpdate?.X64Asset?.DownloadUrl);
+        }
+
+        private void DownloadX86Button_Click(object sender, RoutedEventArgs e)
+        {
+            OpenUpdateUrl(_latestUpdate?.X86Asset?.DownloadUrl);
+        }
+
+        private void OpenReleaseButton_Click(object sender, RoutedEventArgs e)
+        {
+            OpenUpdateUrl(_latestUpdate?.ReleaseUrl);
+        }
+
+        private void OpenUpdateUrl(Uri? uri)
+        {
+            if (uri == null || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = uri.AbsoluteUri,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    string.Format(LanguageManager.GetString("Error_OpenWebsiteFailed"), ex.Message),
+                    LanguageManager.GetString("Msg_Hint"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+
         private void InitializeAssociationOptions()
         {
             AssociationOptions.Clear();

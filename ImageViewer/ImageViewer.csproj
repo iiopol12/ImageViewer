@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-	  <Version>2.0.0</Version>
+	  <Version>2.0.1</Version>
 	  <AssemblyName>漫遊</AssemblyName>
 	  <AssemblyTitle>漫遊</AssemblyTitle>
 	  <Product>漫遊</Product>
